@@ -1,8 +1,8 @@
-const BASE_URL = 'https://devforge-ai-mcmt.onrender.com/api';
+const BASE_URL = import.meta.env.VITE_API_BASE_URL || (import.meta.env.DEV ? '/api' : 'https://devforge-ai-mcmt.onrender.com/api');
 
 export function apiOrigin() {
   try {
-    return new URL(BASE_URL).origin;
+    return new URL(BASE_URL, window.location.origin).origin;
   } catch {
     return '';
   }

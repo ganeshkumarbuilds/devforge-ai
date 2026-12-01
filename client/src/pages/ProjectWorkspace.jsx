@@ -30,6 +30,7 @@ import {
 } from 'lucide-react';
 import { projectsApi } from '../api/projects';
 import { useToast } from '../context/ToastContext';
+import { apiStream } from '../api/client';
 import { usePolling } from '../hooks/usePolling';
 import { downloadArtifact } from '../api/projects';
 import { cn, formatDateTime } from '../lib/utils';import AgentPipeline from '../components/project/AgentPipeline';
@@ -180,21 +181,36 @@ export default function ProjectWorkspace() {
   }, 3000, { immediate: true });
 
   useEffect(() => {
-    if (!project) return;
     lastLogIdRef.current = null;
     setLogs([]);
     loadLogs();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [projectId]);
-
-  useEffect(() => {
-    const toRun = agents.filter((a) => a.status === 'running' || a.status === 'queued');
-    if (toRun.length) {
-      const id = setTimeout(() => setTab((t) => (t === 'console' || t === 'overview' ? t : 'overview')), 300);
-      return () => clearTimeout(id);
+    const controller = new AbortController();
+    let retry;
+    async function connect() {
+      try {
+        await apiStream(`/projects/${projectId}/events`, {
+          method: 'GET',
+          signal: controller.signal,
+          onEvent(event) {
+            if (controller.signal.aborted || event.type !== 'agent') return;
+            const next = event.agent;
+            setAgents(previous => previous.some(agent => agent.id === next.id)
+              ? previous.map(agent => agent.id === next.id ? next : agent)
+              : [...previous, next]);
+          },
+        });
+      } catch {
+        // Snapshot polling also covers interruptions and multi-instance deployments.
+      } finally {
+        if (!controller.signal.aborted) retry = setTimeout(connect, 3000);
+      }
     }
-    return undefined;
-  }, [agents]);
+    connect();
+    return () => {
+      controller.abort();
+      clearTimeout(retry);
+    };
+  }, [projectId, loadLogs]);
 
   const selectedFileObj = useMemo(() => {
     if (!selectedFile) return null;

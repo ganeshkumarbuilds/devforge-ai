@@ -34,7 +34,10 @@ const {
   exportDeployment,
 } = require('../controllers/deploymentController');
 
+const { streamWorkflow } = require('../services/workflowEvents');
+
 router.use(authRequired);
+router.get('/:id/events', asyncHandler(streamWorkflow));
 
 router.get('/status', asyncHandler(getStatus));
 router.get('/stats', asyncHandler(getStats));

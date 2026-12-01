@@ -14,6 +14,8 @@ const { finalizeGeneratedProject } = require('./finalizeService');
 const PROGRESS_THROTTLE_MS = 600;
 const OUTPUT_THROTTLE_MS = 700;
 
+const { publish } = require('./workflowEvents');
+
 function makeSafePath(projectId, filePath) {
   return path.join(generatedDir, projectId, filePath);
 }
@@ -111,7 +113,8 @@ class Pipeline {
   }
 
   async updateAgent(agentRunId, data) {
-    await prisma.agentRun.update({ where: { id: agentRunId }, data });
+    const agent = await prisma.agentRun.update({ where: { id: agentRunId }, data });
+    publish(this.projectId, { type: 'agent', agent });
   }
 
   async runAgentStep(agent) {
@@ -143,6 +146,7 @@ class Pipeline {
       });
     }
 
+    publish(this.projectId, { type: 'agent', agent: agentRun });
     await writeLog({
       projectId: this.projectId,
       agentRunId: agentRun.id,
