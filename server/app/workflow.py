@@ -1,0 +1,359 @@
+import json
+import os
+from pathlib import PurePosixPath
+from time import monotonic
+
+from fastapi import HTTPException
+from fastapi.encoders import jsonable_encoder
+from psycopg.types.json import Jsonb
+
+from . import runner
+from .ai import deltas, status
+from .db import database, insert, now
+
+ROLES = [
+    (
+        "product-manager",
+        "Product Manager",
+        "Produce the product requirements, scope and acceptance criteria.",
+    ),
+    (
+        "architect",
+        "Architect",
+        "Design the application architecture, contracts and directory layout.",
+    ),
+    (
+        "database-engineer",
+        "Database Engineer",
+        "Implement storage and data models for the selected stack.",
+    ),
+    (
+        "backend-engineer",
+        "Backend Engineer",
+        "Implement the complete backend and its dependency manifests.",
+    ),
+    (
+        "frontend-engineer",
+        "Frontend Engineer",
+        "Implement a responsive, accessible interface integrated with the actual backend routes.",
+    ),
+    (
+        "qa-engineer",
+        "QA Engineer",
+        "Review the implementation, fix integration defects and write runnable tests.",
+    ),
+    (
+        "documentation-engineer",
+        "Documentation Engineer",
+        "Write README.md with setup, testing and usage instructions.",
+    ),
+    (
+        "deployment-engineer",
+        "Deployment Engineer",
+        "Provide a root Dockerfile that builds and tests the project and serves the full application on port 8080. The root URL must return HTTP 200.",
+    ),
+]
+
+
+def source(conn, pid):
+    return conn.execute(
+        'SELECT path,content,language FROM "ProjectFile" WHERE "projectId"=%s ORDER BY path',
+        (pid,),
+    ).fetchall()
+
+
+def log(conn, pid, message, role="system", level="info", aid=None):
+    insert(
+        conn,
+        "BuildLog",
+        projectId=pid,
+        agentRunId=aid,
+        source=role,
+        level=level,
+        message=message[:4000],
+    )
+
+
+def save_file(conn, pid, name, content):
+    from uuid import uuid4
+
+    name = runner.source_path(name)
+    conn.execute(
+        'INSERT INTO "ProjectFile" (id,"projectId",path,content,language) VALUES (%s,%s,%s,%s,%s) ON CONFLICT ("projectId",path) DO UPDATE SET content=excluded.content,language=excluded.language',
+        (uuid4().hex, pid, name, content, PurePosixPath(name).suffix.lstrip(".")),
+    )
+
+
+def snapshot(conn, project, notes=None):
+    pid = project["id"]
+    conn.execute('SELECT id FROM "Project" WHERE id=%s FOR UPDATE', (pid,))
+    files = source(conn, pid)
+    if not files:
+        raise HTTPException(409, "There are no source files to snapshot")
+    number = conn.execute(
+        'SELECT coalesce(max(number),0)+1 AS n FROM "ProjectVersion" WHERE "projectId"=%s',
+        (pid,),
+    ).fetchone()["n"]
+    logs = conn.execute(
+        'SELECT level,source,message,"createdAt" FROM "BuildLog" WHERE "projectId"=%s ORDER BY "createdAt" DESC LIMIT 2000',
+        (pid,),
+    ).fetchall()
+    return insert(
+        conn,
+        "ProjectVersion",
+        projectId=pid,
+        number=number,
+        version=f"v{number}",
+        prompt=project["description"],
+        model=status()["model"],
+        files=Jsonb(files),
+        logs=Jsonb(jsonable_encoder(list(reversed(logs)))),
+        summary=f"Snapshot of {len(files)} files",
+        notes=notes,
+        updatedAt=now(),
+    )
+
+
+def validate(pid):
+    with database() as conn:
+        project = conn.execute(
+            'UPDATE "Project" SET status=\'validating\',validated=false,"validationStatus"=\'running\',"validationAttempts"="validationAttempts"+1,"updatedAt"=now() WHERE id=%s RETURNING *',
+            (pid,),
+        ).fetchone()
+        files = source(conn, pid)
+        run = insert(
+            conn,
+            "ValidationRun",
+            projectId=pid,
+            attempt=project["validationAttempts"],
+            status="running",
+        )
+    error = None
+    steps = []
+    for name, action in [
+        ("Isolated image build", lambda: runner.build(pid, files)),
+        ("Application startup and HTTP check", lambda: runner.restart(pid)),
+    ]:
+        started = monotonic()
+        try:
+            action()
+        except Exception as exc:
+            error = str(exc)[:3500]
+        with database() as conn:
+            step = insert(
+                conn,
+                "ValidationStep",
+                runId=run["id"],
+                name=name,
+                status="failed" if error else "passed",
+                message=error or "Passed",
+                durationMs=round((monotonic() - started) * 1000),
+            )
+            steps.append(step)
+            log(
+                conn,
+                pid,
+                error or name + " passed",
+                "validator",
+                "error" if error else "success",
+            )
+        if error:
+            break
+    with database() as conn:
+        state = "failed" if error else "passed"
+        conn.execute(
+            'UPDATE "ValidationRun" SET status=%s,error=%s,"completedAt"=now() WHERE id=%s',
+            (state, error, run["id"]),
+        )
+        conn.execute(
+            'UPDATE "Project" SET status=%s,validated=%s,"validationStatus"=%s,"validationError"=%s,"updatedAt"=now() WHERE id=%s',
+            (
+                "validation_failed" if error else "completed",
+                not error,
+                state,
+                error,
+                pid,
+            ),
+        )
+    return {
+        "ok": not error,
+        "attempts": run["attempt"],
+        "issues": [{"title": "Validation failed", "detail": error}] if error else [],
+        "logs": [s["message"] for s in steps],
+    }
+
+
+def generate(pid, repair=None, retries=None):
+    if retries is None:
+        retries = max(0, int(os.getenv("VALIDATION_AUTO_REPAIR_MAX_RETRIES", "2")))
+    agent_id = None
+    try:
+        with database() as conn:
+            project = conn.execute(
+                'SELECT p.*, u.settings FROM "Project" p JOIN "User" u ON u.id=p."ownerId" WHERE p.id=%s',
+                (pid,),
+            ).fetchone()
+            files = {f["path"]: f["content"] for f in source(conn, pid)}
+            original = dict(files)
+        summaries = []
+        selected = {
+            "backend": "backend-engineer",
+            "frontend": "frontend-engineer",
+            "docs": "documentation-engineer",
+            "deployment": "deployment-engineer",
+            "database": "database-engineer",
+        }
+        for idx, (role, title, task) in enumerate(ROLES):
+            if (
+                repair
+                and repair["area"] in selected
+                and role != selected[repair["area"]]
+            ):
+                continue
+            with database() as conn:
+                row = insert(
+                    conn,
+                    "AgentRun",
+                    projectId=pid,
+                    role=role,
+                    displayName=title,
+                    status="running",
+                    progress=5,
+                    startedAt=now(),
+                    updatedAt=now(),
+                )
+                agent_id = row["id"]
+                log(conn, pid, title + " started", role, aid=agent_id)
+            spec = {
+                "request": project["description"],
+                "stack": project["stack"],
+                "preferredAppTheme": (project.get("settings") or {}).get(
+                    "theme", "light"
+                ),
+                "priorDecisions": summaries,
+                "validationError": project.get("validationError"),
+                "existingPaths": list(files),
+                "source": {k: v[:6000] for k, v in list(files.items())[:24]},
+            }
+            messages = [
+                {
+                    "role": "system",
+                    "content": task
+                    + ' Return only JSON {"summary":"...", "title":"...", "files":[{"path":"relative/path","content":"full file text"}]}. Planning roles may return an empty file list. Respect the requested technology stack.',
+                },
+                {"role": "user", "content": json.dumps(spec)},
+            ]
+            chunks = []
+            last = monotonic()
+            size = 0
+            for delta in deltas(messages):
+                chunks.append(delta)
+                size += len(delta)
+                if monotonic() - last >= 1:
+                    with database() as conn:
+                        conn.execute(
+                            'UPDATE "AgentRun" SET progress=%s,output=%s,"updatedAt"=now() WHERE id=%s',
+                            (
+                                min(90, 10 + size // 180),
+                                "".join(chunks)[-2000:],
+                                agent_id,
+                            ),
+                        )
+                    last = monotonic()
+            raw = "".join(chunks).strip()
+            if raw.startswith("```"):
+                raw = raw.partition("\n")[2].rsplit("```", 1)[0]
+            result = json.loads(raw)
+            summary = str(result.get("summary", ""))[:3000]
+            with database() as conn:
+                for f in result.get("files", []):
+                    save_file(conn, pid, f["path"], f["content"])
+                    files[f["path"]] = f["content"]
+                if idx == 0 and result.get("title"):
+                    conn.execute(
+                        'UPDATE "Project" SET title=%s WHERE id=%s',
+                        (str(result["title"])[:80], pid),
+                    )
+                conn.execute(
+                    'UPDATE "AgentRun" SET status=\'completed\',progress=100,output=%s,"completedAt"=now(),"updatedAt"=now() WHERE id=%s',
+                    (summary, agent_id),
+                )
+                log(
+                    conn,
+                    pid,
+                    summary or title + " completed",
+                    role,
+                    "success",
+                    agent_id,
+                )
+            summaries.append(summary)
+            agent_id = None
+        with database() as conn:
+            snapshot(conn, project)
+        report = validate(pid)
+        if repair:
+            changed = sorted(
+                path for path in files if files[path] != original.get(path)
+            )
+            with database() as conn:
+                conn.execute(
+                    'UPDATE "RepairRun" SET status=%s,"validationResult"=%s,"filesModified"=%s,"updatedAt"=now() WHERE id=%s',
+                    (
+                        "passed" if report["ok"] else "failed",
+                        Jsonb(report),
+                        Jsonb(changed),
+                        repair["id"],
+                    ),
+                )
+        if not report["ok"] and retries:
+            message = report["issues"][0]["detail"]
+            if any(
+                marker in message.lower()
+                for marker in (
+                    "runner unavailable",
+                    "docker daemon",
+                    "docker api",
+                    "docker_engine",
+                    "docker.sock",
+                )
+            ):
+                return
+            with database() as conn:
+                claimed = conn.execute(
+                    """UPDATE "Project" SET status='recovering' WHERE id=%s AND status='validation_failed' RETURNING id""",
+                    (pid,),
+                ).fetchone()
+                if not claimed:
+                    return
+                next_repair = insert(
+                    conn,
+                    "RepairRun",
+                    projectId=pid,
+                    area="all",
+                    model=status()["model"],
+                    status="running",
+                    updatedAt=now(),
+                )
+            generate(pid, next_repair, retries - 1)
+    except Exception as exc:
+        error = (
+            str(exc)[:2000]
+            if isinstance(exc, (RuntimeError, ValueError))
+            else "Build failed while processing the project"
+        )
+        with database() as conn:
+            if agent_id:
+                conn.execute(
+                    'UPDATE "AgentRun" SET status=\'failed\',error=%s,"updatedAt"=now() WHERE id=%s',
+                    (error, agent_id),
+                )
+            conn.execute(
+                'UPDATE "Project" SET status=\'failed\',error=%s,"updatedAt"=now() WHERE id=%s',
+                (error, pid),
+            )
+            if repair:
+                conn.execute(
+                    'UPDATE "RepairRun" SET status=\'failed\',error=%s,"updatedAt"=now() WHERE id=%s',
+                    (error, repair["id"]),
+                )
+            log(conn, pid, error, "system", "error")

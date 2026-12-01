@@ -18,7 +18,7 @@ export default function SettingsPage() {
 
   const initialSettings = user?.settings || {};
   const [defaultStack, setDefaultStack] = useState(initialSettings.defaultStack || '');
-  const [theme, setTheme] = useState(initialSettings.theme || 'dark');
+  const [theme, setTheme] = useState(initialSettings.theme || 'light');
   const [saving, setSaving] = useState(false);
 
   const [currentPassword, setCurrentPassword] = useState('');
@@ -67,11 +67,11 @@ export default function SettingsPage() {
   return (
     <div className="mx-auto max-w-3xl space-y-8">
       <div>
-        <h1 className="flex items-center gap-3 text-2xl font-extrabold text-white sm:text-3xl">
+        <h1 className="flex items-center gap-3 text-2xl font-extrabold text-ink sm:text-3xl">
           <Settings className="h-7 w-7 text-accent-soft" />
           Settings
         </h1>
-        <p className="mt-1 text-sm text-slate-400">Configure your workspace preferences and account security.</p>
+        <p className="mt-1 text-sm text-muted">Configure your workspace preferences and account security.</p>
       </div>
 
       {/* Preferences */}
@@ -82,8 +82,8 @@ export default function SettingsPage() {
               <SlidersHorizontal className="h-5 w-5" />
             </div>
             <div>
-              <h2 className="font-bold text-white">Preferences</h2>
-              <p className="text-xs text-slate-400">Defaults used when generating new projects.</p>
+              <h2 className="font-bold text-ink">Preferences</h2>
+              <p className="text-xs text-muted">Defaults used when generating new projects.</p>
             </div>
           </div>
 
@@ -99,7 +99,7 @@ export default function SettingsPage() {
                       'inline-flex items-center gap-1.5 rounded-xl border px-4 py-2 text-sm font-medium transition-all duration-200',
                       (s === 'Auto' && !defaultStack) || defaultStack === s
                         ? 'border-accent/60 bg-accent/15 text-accent-soft'
-                        : 'border-white/10 bg-base-800/60 text-slate-400 hover:border-white/20 hover:text-slate-200'
+                        : 'border-line bg-inset/60 text-muted hover:border-line hover:text-ink'
                     )}
                   >
                     {((s === 'Auto' && !defaultStack) || defaultStack === s) && <Check className="h-3.5 w-3.5" />}
@@ -110,7 +110,7 @@ export default function SettingsPage() {
             </div>
 
             <div>
-              <p className="label-field">Theme</p>
+              <p className="label-field">Generated app theme</p>
               <div className="flex gap-2">
                 {THEME_OPTIONS.map((t) => (
                   <button
@@ -120,7 +120,7 @@ export default function SettingsPage() {
                       'inline-flex items-center gap-2 rounded-xl border px-4 py-2 text-sm font-medium transition-all duration-200',
                       theme === t.toLowerCase()
                         ? 'border-accent/60 bg-accent/15 text-accent-soft'
-                        : 'border-white/10 bg-base-800/60 text-slate-400 hover:border-white/20 hover:text-slate-200'
+                        : 'border-line bg-inset/60 text-muted hover:border-line hover:text-ink'
                     )}
                   >
                     {theme === t.toLowerCase() && <Check className="h-3.5 w-3.5" />}
@@ -130,7 +130,7 @@ export default function SettingsPage() {
               </div>
             </div>
 
-            <div className="flex items-center justify-end gap-3 border-t border-white/[0.06] pt-5">
+            <div className="flex items-center justify-end gap-3 border-t border-line pt-5">
               <Button onClick={saveSettings} loading={saving}>
                 <Check className="h-4 w-4" /> Save settings
               </Button>
@@ -143,12 +143,12 @@ export default function SettingsPage() {
       <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.08 }}>
         <Card className="p-6">
           <div className="mb-6 flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-violet-500/15 text-violet-300">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-accent/15 text-accent">
               <Lock className="h-5 w-5" />
             </div>
             <div>
-              <h2 className="font-bold text-white">Change password</h2>
-              <p className="text-xs text-slate-400">Signing in on other devices will require the new password.</p>
+              <h2 className="font-bold text-ink">Change password</h2>
+              <p className="text-xs text-muted">Signing in on other devices will require the new password.</p>
             </div>
           </div>
 
@@ -188,7 +188,7 @@ export default function SettingsPage() {
                 autoComplete="new-password"
               />
             </div>
-            <div className="flex justify-end border-t border-white/[0.06] pt-5">
+            <div className="flex justify-end border-t border-line pt-5">
               <Button type="submit" variant="secondary" loading={changingPassword}>
                 <Cpu className="h-4 w-4" /> Update password
               </Button>

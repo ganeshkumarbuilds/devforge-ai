@@ -3,3 +3,7 @@ node_modules/
 generated/
 devforge.db
 *.log
+
+.venv/
+__pycache__/
+.pytest_cache/

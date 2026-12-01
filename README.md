@@ -54,13 +54,13 @@ Simply describe your application idea in plain English, and DevForge AI coordina
 - 🤖 Multi-agent AI software development
 - 📝 Natural language application generation
 - 🎨 Automatic React frontend generation
-- ⚙️ Node.js + Express backend generation
-- 🗄️ Prisma ORM integration
+- ⚙️ Stack-aware backend generation
+- 🗄️ PostgreSQL connection pooling
 - 🔐 Secure authentication system
 - 📦 Download generated projects as ZIP
 - 📊 Build logs and generation history
 - 🌐 OpenRouter AI integration
-- 💾 SQLite database support
+- 💾 Versioned source snapshots
 - 🐘 PostgreSQL support
 - 🚀 Ready for deployment
 
@@ -77,10 +77,9 @@ Simply describe your application idea in plain English, and DevForge AI coordina
 
 ## Backend
 
-- Node.js
-- Express.js
-- Prisma ORM
-- SQLite / PostgreSQL
+- Python 3.11+
+- FastAPI and Uvicorn
+- Psycopg and PostgreSQL
 - JWT Authentication
 - bcrypt
 
@@ -107,10 +106,10 @@ devforge-ai
 │   └── package.json
 │
 ├── server/
-│   ├── src/
-│   ├── prisma/
+│   ├── app/
+│   ├── migrations/
 │   ├── generated/
-│   ├── package.json
+│   ├── requirements.txt
 │   └── .env
 │
 ├── screenshots/
@@ -146,13 +145,22 @@ npm run dev
 
 ## Install Backend
 
+Set `DATABASE_URL` and `JWT_SECRET` in `server/.env` before starting. The migration command applies the existing PostgreSQL SQL history and recognizes migrations previously recorded by Prisma. For a database provisioned with schema push and no migration ledger, verify its schema and baseline its migration history before applying SQL.
+
 ```bash
 cd ../server
-
-npm install
-
-npm start
+python -m venv .venv
+# On Windows PowerShell
+.\.venv\Scripts\Activate.ps1
+# On Linux or macOS use: source .venv/bin/activate
+python -m pip install -r requirements.txt
+python -m app.migrate
+python -m uvicorn app.main:app --host 127.0.0.1 --port 5000
 ```
+
+The Vite development server proxies `/api` to port 5000. FastAPI publishes its API schema at `/openapi.json` and interactive documentation at `/docs`. In production, set the API service root to `server`, install `requirements.txt`, and start `python -m uvicorn app.main:app --host 0.0.0.0 --port $PORT`. Set `VITE_API_BASE_URL` to the deployed API URL including `/api`, and set `CORS_ORIGIN` to the frontend origin.
+
+Agent generation, chat, reviews and repair use the configured OpenRouter model. Build validation and live preview use the Docker CLI and a Docker daemon on the API worker. Generated applications supply a root Dockerfile and serve HTTP on port 8080. Deploy workers that execute generated code on dedicated infrastructure. A missing runner is recorded as a validation failure. Python serves API requests independently of the generated application language.
 
 ---
 
@@ -180,7 +188,7 @@ Frontend:
 
 Backend:
 
-- Node.js Server
+- FastAPI ASGI service on Uvicorn
 
 Database:
 

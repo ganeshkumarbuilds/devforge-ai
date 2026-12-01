@@ -26,11 +26,11 @@ export default function FileViewer({ file }) {
   if (!file) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 p-10 text-center">
-        <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-base-800 text-slate-600">
+        <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-inset text-muted">
           <FileCode2 className="h-6 w-6" />
         </div>
-        <p className="font-semibold text-white">Select a file to view it</p>
-        <p className="max-w-xs text-sm text-slate-400">
+        <p className="font-semibold text-ink">Select a file to view it</p>
+        <p className="max-w-xs text-sm text-muted">
           Pick a file from the explorer to inspect the generated code.
         </p>
       </div>
@@ -57,28 +57,28 @@ export default function FileViewer({ file }) {
 
   return (
     <div className="flex h-full flex-col overflow-hidden">
-      <div className="flex items-center justify-between gap-3 border-b border-white/[0.06] bg-base-900/50 px-4 py-2.5">
+      <div className="flex items-center justify-between gap-3 border-b border-line bg-surface/50 px-4 py-2.5">
         <div className="flex min-w-0 items-center gap-2">
           <FileCode2 className="h-4 w-4 shrink-0 text-accent-soft" />
-          <span className="truncate font-mono text-sm text-slate-200">{file.path}</span>
+          <span className="truncate font-mono text-sm text-ink">{file.path}</span>
         </div>
         <div className="flex shrink-0 items-center gap-2">
           {file.language && (
-            <span className="hidden rounded-md bg-base-800 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400 sm:block">
+            <span className="hidden rounded-md bg-inset px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-muted sm:block">
               {LANG_LABELS[file.language] || file.language}
             </span>
           )}
-          <span className="hidden text-[11px] text-slate-500 sm:block">{lines} lines</span>
-          <button onClick={copy} className="rounded-md p-1.5 text-slate-400 transition-colors hover:bg-white/5 hover:text-slate-200" aria-label="Copy file">
-            {copied ? <Check className="h-4 w-4 text-emerald-400" /> : <Copy className="h-4 w-4" />}
+          <span className="hidden text-[11px] text-muted sm:block">{lines} lines</span>
+          <button onClick={copy} className="rounded-md p-1.5 text-muted transition-colors hover:bg-hover hover:text-ink" aria-label="Copy file">
+            {copied ? <Check className="h-4 w-4 text-emerald-800" /> : <Copy className="h-4 w-4" />}
           </button>
-          <button onClick={download} className="rounded-md p-1.5 text-slate-400 transition-colors hover:bg-white/5 hover:text-slate-200" aria-label="Download file">
+          <button onClick={download} className="rounded-md p-1.5 text-muted transition-colors hover:bg-hover hover:text-ink" aria-label="Download file">
             <Download className="h-4 w-4" />
           </button>
         </div>
       </div>
-      <div className="min-h-0 flex-1 overflow-auto bg-base-950/60">
-        <pre className="min-w-full p-4 font-mono text-[12.5px] leading-relaxed text-slate-300">
+      <div className="min-h-0 flex-1 overflow-auto bg-canvas/60">
+        <pre className="min-w-full p-4 font-mono text-[12.5px] leading-relaxed text-muted">
           <code>{file.content}</code>
         </pre>
       </div>

@@ -1,13 +1,13 @@
 import { cn } from '../../lib/utils';
 
 const tones = {
-  slate: 'bg-slate-500/10 text-slate-300 border-slate-500/20',
-  green: 'bg-emerald-500/10 text-emerald-300 border-emerald-500/25',
-  red: 'bg-rose-500/10 text-rose-300 border-rose-500/25',
-  amber: 'bg-amber-500/10 text-amber-300 border-amber-500/25',
-  blue: 'bg-sky-500/10 text-sky-300 border-sky-500/25',
-  violet: 'bg-violet-500/10 text-violet-300 border-violet-500/25',
-  accent: 'bg-indigo-500/10 text-indigo-300 border-indigo-500/25',
+  slate: 'bg-slate-500/10 text-muted border-slate-500/20',
+  green: 'bg-emerald-500/10 text-emerald-800 border-emerald-500/25',
+  red: 'bg-rose-500/10 text-rose-800 border-rose-500/25',
+  amber: 'bg-amber-500/10 text-amber-800 border-amber-500/25',
+  blue: 'bg-sky-500/10 text-sky-800 border-sky-500/25',
+  violet: 'bg-accent/10 text-accent border-accent/25',
+  accent: 'bg-accent/10 text-accent border-accent/25',
 };
 
 const dots = {
@@ -16,8 +16,8 @@ const dots = {
   red: 'bg-rose-400',
   amber: 'bg-amber-400',
   blue: 'bg-sky-400',
-  violet: 'bg-violet-400',
-  accent: 'bg-indigo-400',
+  violet: 'bg-accent',
+  accent: 'bg-accent',
 };
 
 export default function Badge({ tone = 'slate', children, dot = false, pulse = false, className }) {

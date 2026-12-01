@@ -125,6 +125,13 @@ export async function apiBlob(path, { method = 'GET', timeout = 60000 } = {}) {
       throw new ApiError(res.status, message, details);
     }
 
+    const expectedHash = res.headers.get('x-archive-sha256');
+    if (expectedHash && globalThis.crypto?.subtle) {
+      const digest = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
+      const actualHash = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+      if (actualHash !== expectedHash) throw new ApiError(502, 'ZIP integrity check failed. Please retry the download.');
+    }
+
     const disposition = res.headers.get('content-disposition') || '';
     const match = disposition.match(/filename="?([^"]+)"?/);
     const filename = match ? match[1] : 'download';

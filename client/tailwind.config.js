@@ -5,19 +5,18 @@ export default {
   theme: {
     extend: {
       colors: {
-        base: {
-          950: '#05060b',
-          900: '#0a0c14',
-          850: '#0d1019',
-          800: '#121524',
-          750: '#171b2d',
-          700: '#1d2235',
-          600: '#272e47',
-        },
+        canvas: '#f7f8f4',
+        surface: '#ffffff',
+        inset: '#f2f5f0',
+        hover: '#e8eee6',
+        track: '#dce5da',
+        line: '#ccd4cb',
+        ink: '#19251f',
+        muted: '#506356',
         accent: {
-          DEFAULT: '#6366f1',
-          soft: '#818cf8',
-          dim: '#a5b4fc',
+          DEFAULT: '#214e39',
+          soft: '#326846',
+          dim: '#163b2a',
         },
       },
       fontFamily: {

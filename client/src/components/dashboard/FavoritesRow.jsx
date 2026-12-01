@@ -11,11 +11,11 @@ export default function FavoritesRow({ favorites = [] }) {
   if (favorites.length === 0) {
     return (
       <Card className="flex flex-col items-center justify-center gap-2 border-dashed p-8 text-center">
-        <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-base-800 text-slate-500">
+        <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-inset text-muted">
           <Star className="h-5 w-5" />
         </div>
-        <p className="text-sm font-semibold text-white">No favorite projects yet</p>
-        <p className="max-w-xs text-xs text-slate-400">
+        <p className="text-sm font-semibold text-ink">No favorite projects yet</p>
+        <p className="max-w-xs text-xs text-muted">
           Star a project from the grid below to pin it here for quick access.
         </p>
       </Card>
@@ -43,7 +43,7 @@ export default function FavoritesRow({ favorites = [] }) {
             animate={{ opacity: 1, x: 0 }}
             transition={{ duration: 0.3, delay: i * 0.05 }}
             onClick={() => navigate(`/app/projects/${p.id}`)}
-            className="group flex w-60 shrink-0 flex-col gap-3 rounded-2xl border border-white/10 bg-base-850 p-4 text-left transition-all duration-300 hover:border-accent/40 hover:shadow-lg hover:shadow-accent/5"
+            className="group flex w-60 shrink-0 flex-col gap-3 rounded-2xl border border-line bg-surface p-4 text-left transition-all duration-300 hover:border-accent/40 hover:shadow-lg hover:shadow-accent/5"
           >
             <div className="flex items-start justify-between gap-2">
               <div
@@ -52,21 +52,21 @@ export default function FavoritesRow({ favorites = [] }) {
                   p.status === 'running' || p.status === 'validating' || p.status === 'recovering'
                     ? 'bg-accent/15 text-accent-soft'
                     : p.status === 'failed' || p.status === 'validation_failed'
-                      ? 'bg-rose-500/15 text-rose-400'
-                      : 'bg-emerald-500/15 text-emerald-400'
+                      ? 'bg-rose-500/15 text-rose-800'
+                      : 'bg-emerald-500/15 text-emerald-800'
                 )}
               >
                 {icon}
               </div>
-              <span className="flex items-center gap-1 text-amber-400">
+              <span className="flex items-center gap-1 text-amber-800">
                 <Star className="h-4 w-4 fill-amber-400" />
               </span>
             </div>
             <div className="min-w-0">
-              <p className="truncate text-sm font-bold text-white transition-colors group-hover:text-accent-soft">
+              <p className="truncate text-sm font-bold text-ink transition-colors group-hover:text-accent-soft">
                 {p.title}
               </p>
-              <p className="mt-0.5 truncate text-xs text-slate-500">
+              <p className="mt-0.5 truncate text-xs text-muted">
                 {truncate(p.description, 48)}
               </p>
             </div>
@@ -77,7 +77,7 @@ export default function FavoritesRow({ favorites = [] }) {
                 </Badge>
                 <Badge tone="violet">{p.stack || 'Auto'}</Badge>
               </div>
-              <ArrowRight className="h-3.5 w-3.5 text-slate-600 transition-colors group-hover:text-accent-soft" />
+              <ArrowRight className="h-3.5 w-3.5 text-muted transition-colors group-hover:text-accent-soft" />
             </div>
           </motion.button>
         );

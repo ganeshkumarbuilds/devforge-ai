@@ -42,28 +42,28 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-base-950 p-4">
+    <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-canvas p-4">
       <div className="pointer-events-none absolute inset-0">
         <div className="absolute left-1/2 top-0 h-[400px] w-[600px] -translate-x-1/2 rounded-full bg-accent/15 blur-[130px]" />
-        <div className="absolute bottom-0 left-0 h-[300px] w-[400px] rounded-full bg-violet-600/10 blur-[120px]" />
+        <div className="absolute bottom-0 left-0 h-[300px] w-[400px] rounded-full bg-accent/10 blur-[120px]" />
       </div>
 
       <div className="relative z-10 w-full max-w-md">
         <Link
           to="/"
-          className="mb-6 inline-flex items-center gap-2 text-sm text-slate-500 transition-colors hover:text-slate-300"
+          className="mb-6 inline-flex items-center gap-2 text-sm text-muted transition-colors hover:text-muted"
         >
           <ArrowLeft className="h-4 w-4" />
           Back to home
         </Link>
 
         <div className="card-surface animate-scale-in overflow-hidden">
-          <div className="border-b border-white/[0.06] bg-gradient-to-br from-accent/15 to-transparent p-8 pb-6 text-center">
+          <div className="border-b border-line bg-inset p-8 pb-6 text-center">
             <div className="mb-4 flex justify-center">
               <Logo size="lg" />
             </div>
-            <h1 className="text-2xl font-bold text-white">Welcome back</h1>
-            <p className="mt-1 text-sm text-slate-400">Sign in to continue building with AI.</p>
+            <h1 className="text-2xl font-bold text-ink">Welcome back</h1>
+            <p className="mt-1 text-sm text-muted">Sign in to continue building with AI.</p>
           </div>
 
           <form onSubmit={handleSubmit} className="space-y-5 p-8">
@@ -93,7 +93,7 @@ export default function LoginPage() {
                   <button
                     type="button"
                     onClick={() => setShowPassword((v) => !v)}
-                    className="rounded-md p-1 text-slate-500 transition-colors hover:text-slate-300"
+                    className="rounded-md p-1 text-muted transition-colors hover:text-muted"
                     aria-label="Toggle password visibility"
                   >
                     {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
@@ -108,8 +108,8 @@ export default function LoginPage() {
             </Button>
           </form>
 
-          <div className="border-t border-white/[0.06] p-8 pt-5 text-center">
-            <p className="text-sm text-slate-400">
+          <div className="border-t border-line p-8 pt-5 text-center">
+            <p className="text-sm text-muted">
               Don't have an account?{' '}
               <Link to="/register" className="font-semibold text-accent-soft transition-colors hover:text-accent">
                 Create one

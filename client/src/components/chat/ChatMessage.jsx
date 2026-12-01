@@ -13,7 +13,7 @@ export default function ChatMessage({ message, streaming = false, error = null }
     return (
       <div className="flex justify-end">
         <div className="flex max-w-[85%] items-end gap-2.5">
-          <div className="rounded-2xl rounded-br-md border border-accent/25 bg-accent/15 px-4 py-3 text-sm leading-relaxed text-slate-100">
+          <div className="rounded-2xl rounded-br-md border border-accent/25 bg-accent/15 px-4 py-3 text-sm leading-relaxed text-ink">
             <p className="whitespace-pre-wrap break-words">{message.content}</p>
           </div>
           <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent/20 text-accent-soft">
@@ -26,21 +26,21 @@ export default function ChatMessage({ message, streaming = false, error = null }
 
   return (
     <div className="flex items-start gap-3">
-      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-accent to-violet-600 text-white">
+      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent text-white">
         <Bot className="h-4 w-4" />
       </div>
       <div
         className={cn(
-          'min-w-0 flex-1 rounded-2xl rounded-tl-md border border-white/[0.06] bg-base-850 px-4 py-3',
+          'min-w-0 flex-1 rounded-2xl rounded-tl-md border border-line bg-surface px-4 py-3',
           error && 'border-rose-500/30'
         )}
       >
         {error ? (
-          <div className="flex items-start gap-2.5 text-sm text-rose-300">
+          <div className="flex items-start gap-2.5 text-sm text-rose-800">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
             <div>
               <p className="font-semibold">Something went wrong</p>
-              <p className="mt-0.5 text-xs text-rose-300/80">{error}</p>
+              <p className="mt-0.5 text-xs text-rose-800/80">{error}</p>
             </div>
           </div>
         ) : message.content ? (
@@ -49,7 +49,7 @@ export default function ChatMessage({ message, streaming = false, error = null }
             {streaming && <TypingCursor />}
           </>
         ) : message.waiting ? (
-          <div className="flex items-center gap-2 py-1 text-xs text-amber-300/80">
+          <div className="flex items-center gap-2 py-1 text-xs text-amber-800/80">
             <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-amber-400" />
             {message.waiting.retryInSec != null
               ? `OpenRouter is rate limited — retrying in ${message.waiting.retryInSec}s${message.waiting.attempt ? ` (attempt ${message.waiting.attempt})` : ''}`

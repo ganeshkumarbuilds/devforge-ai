@@ -13,18 +13,18 @@ export default function BuildHistory({ history = [], className }) {
     <Card className={cn('flex h-full flex-col p-5', className)}>
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/10 bg-base-800 text-accent-soft">
+          <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-line bg-inset text-accent-soft">
             <Activity className="h-4 w-4" />
           </div>
           <div>
-            <h2 className="text-base font-bold text-white">Build history</h2>
-            <p className="text-xs text-slate-500">Generations over the last 14 days</p>
+            <h2 className="text-base font-bold text-ink">Build history</h2>
+            <p className="text-xs text-muted">Generations over the last 14 days</p>
           </div>
         </div>
       </div>
 
       {history.length === 0 ? (
-        <div className="flex flex-1 items-center justify-center py-10 text-sm text-slate-500">
+        <div className="flex flex-1 items-center justify-center py-10 text-sm text-muted">
           No build activity yet.
         </div>
       ) : (
@@ -39,9 +39,9 @@ export default function BuildHistory({ history = [], className }) {
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.35, delay: i * 0.02 }}
               >
-                <div className="absolute -top-1 z-10 hidden -translate-y-full flex-col items-center whitespace-nowrap rounded-lg border border-white/10 bg-base-800 px-2 py-1 text-[10px] text-slate-300 group-hover:flex">
+                <div className="absolute -top-1 z-10 hidden -translate-y-full flex-col items-center whitespace-nowrap rounded-lg border border-line bg-inset px-2 py-1 text-[10px] text-muted group-hover:flex">
                   <span>{SHORT_LABEL.format(date)}</span>
-                  <span className="font-semibold text-white">{day.total} build{day.total === 1 ? '' : 's'}</span>
+                  <span className="font-semibold text-ink">{day.total} build{day.total === 1 ? '' : 's'}</span>
                 </div>
                 <div className="flex h-24 w-full items-end gap-[2px]">
                   <motion.div
@@ -61,7 +61,7 @@ export default function BuildHistory({ history = [], className }) {
                     <div className="w-full rounded-t-sm bg-rose-500/80" style={{ height: day.failed > 0 ? '100%' : '0%' }} />
                   </motion.div>
                 </div>
-                <span className="text-[9px] font-medium uppercase tracking-wide text-slate-600">
+                <span className="text-[9px] font-medium uppercase tracking-wide text-muted">
                   {DAY_LABEL.format(date)}
                 </span>
               </motion.div>
@@ -70,7 +70,7 @@ export default function BuildHistory({ history = [], className }) {
         </div>
       )}
 
-      <div className="mt-4 flex items-center gap-4 border-t border-white/[0.06] pt-3 text-xs text-slate-500">
+      <div className="mt-4 flex items-center gap-4 border-t border-line pt-3 text-xs text-muted">
         <span className="inline-flex items-center gap-1.5">
           <span className="h-2.5 w-2.5 rounded-sm bg-emerald-500/80" /> Completed
         </span>

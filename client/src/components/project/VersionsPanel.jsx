@@ -25,17 +25,17 @@ import Modal from '../ui/Modal';
 import { FullPageLoader } from '../ui/Spinner';
 
 const LEVEL_TONE = {
-  info: 'text-slate-400',
-  success: 'text-emerald-400',
-  error: 'text-rose-400',
-  warn: 'text-amber-400',
-  debug: 'text-sky-400',
+  info: 'text-muted',
+  success: 'text-emerald-800',
+  error: 'text-rose-800',
+  warn: 'text-amber-800',
+  debug: 'text-sky-800',
 };
 
 const DIFF_TONE = {
-  added: 'bg-emerald-500/10 text-emerald-300 border-emerald-500/25',
-  removed: 'bg-rose-500/10 text-rose-300 border-rose-500/25',
-  modified: 'bg-amber-500/10 text-amber-300 border-amber-500/25',
+  added: 'bg-emerald-500/10 text-emerald-800 border-emerald-500/25',
+  removed: 'bg-rose-500/10 text-rose-800 border-rose-500/25',
+  modified: 'bg-amber-500/10 text-amber-800 border-amber-500/25',
 };
 
 export default function VersionsPanel({ projectId, onRestored }) {
@@ -192,10 +192,10 @@ export default function VersionsPanel({ projectId, onRestored }) {
     <div className="space-y-4">
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2 text-sm font-semibold text-slate-300">
+        <div className="flex items-center gap-2 text-sm font-semibold text-muted">
           <Layers className="h-4 w-4 text-accent-soft" />
           Versions
-          <span className="rounded-md bg-base-800 px-1.5 py-0.5 text-[10px] text-slate-500">{versions.length}</span>
+          <span className="rounded-md bg-inset px-1.5 py-0.5 text-[10px] text-muted">{versions.length}</span>
         </div>
         <div className="flex items-center gap-2">
           <Button variant="secondary" size="sm" onClick={() => { setSnapshotOpen(true); }}>
@@ -211,9 +211,9 @@ export default function VersionsPanel({ projectId, onRestored }) {
       {/* Compare banner */}
       {selectedId && compare && comparePair && (
         <div className="flex flex-wrap items-center gap-3 rounded-xl border border-accent/30 bg-accent/10 px-4 py-3">
-          <span className="text-xs font-medium text-slate-300">Comparing</span>
+          <span className="text-xs font-medium text-muted">Comparing</span>
           <Badge tone="accent">{comparePair.a.version}</Badge>
-          <ArrowRight className="h-3.5 w-3.5 text-slate-500" />
+          <ArrowRight className="h-3.5 w-3.5 text-muted" />
           <Badge tone="violet">{comparePair.b.version}</Badge>
           <div className="ml-auto flex items-center gap-2">
             <Button size="sm" onClick={runDiff} loading={diffLoading} disabled={diffLoading}>
@@ -222,7 +222,7 @@ export default function VersionsPanel({ projectId, onRestored }) {
             </Button>
             <button
               onClick={() => { setCompare(null); setDiff(null); }}
-              className="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-white/5 hover:text-slate-200"
+              className="rounded-lg p-1.5 text-muted transition-colors hover:bg-hover hover:text-ink"
               aria-label="Clear comparison"
             >
               <X className="h-4 w-4" />
@@ -232,10 +232,10 @@ export default function VersionsPanel({ projectId, onRestored }) {
       )}
 
       {versions.length === 0 ? (
-        <div className="flex flex-col items-center gap-2 rounded-2xl border border-dashed border-white/10 p-10 text-center">
-          <Layers className="h-8 w-8 text-slate-600" />
-          <p className="text-sm font-semibold text-white">No versions yet</p>
-          <p className="max-w-sm text-xs text-slate-500">
+        <div className="flex flex-col items-center gap-2 rounded-2xl border border-dashed border-line p-10 text-center">
+          <Layers className="h-8 w-8 text-muted" />
+          <p className="text-sm font-semibold text-ink">No versions yet</p>
+          <p className="max-w-sm text-xs text-muted">
             Every generation and rebuild automatically snapshots the project. You can also capture a manual snapshot at any time.
           </p>
         </div>
@@ -248,9 +248,9 @@ export default function VersionsPanel({ projectId, onRestored }) {
               <div
                 key={v.id}
                 className={cn(
-                  'rounded-xl border border-white/[0.06] bg-base-900/50 p-4 transition-colors',
+                  'rounded-xl border border-line bg-surface/50 p-4 transition-colors',
                   isSelected && 'border-accent/40 bg-accent/[0.06]',
-                  isCompare && 'border-violet-500/40 bg-violet-500/[0.06]'
+                  isCompare && 'border-accent/40 bg-accent/[0.06]'
                 )}
               >
                 <div className="flex flex-wrap items-center gap-3">
@@ -258,12 +258,12 @@ export default function VersionsPanel({ projectId, onRestored }) {
                     {v.version}
                   </span>
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-semibold text-white">
+                    <p className="truncate text-sm font-semibold text-ink">
                       {v.summary || truncate(v.prompt, 90)}
                     </p>
-                    <p className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
+                    <p className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-muted">
                       <span>{formatDateTime(v.createdAt)}</span>
-                      {v.model && <span className="text-slate-400">{v.model}</span>}
+                      {v.model && <span className="text-muted">{v.model}</span>}
                       <Badge tone="blue">{v.fileCount} files</Badge>
                       {v.logCount > 0 && <Badge tone="green">{v.logCount} logs</Badge>}
                     </p>
@@ -273,7 +273,7 @@ export default function VersionsPanel({ projectId, onRestored }) {
                       onClick={() => (isSelected ? closeDetail() : openDetail(v))}
                       className={cn(
                         'rounded-lg p-2 transition-colors',
-                        isSelected ? 'bg-accent/20 text-white' : 'text-slate-400 hover:bg-white/5 hover:text-slate-200'
+                        isSelected ? 'bg-accent/20 text-ink' : 'text-muted hover:bg-hover hover:text-ink'
                       )}
                       title={isSelected ? 'Close details' : 'View version'}
                     >
@@ -283,7 +283,7 @@ export default function VersionsPanel({ projectId, onRestored }) {
                       onClick={() => toggleCompare(v)}
                       className={cn(
                         'rounded-lg p-2 transition-colors',
-                        isCompare ? 'bg-violet-500/20 text-violet-200' : 'text-slate-400 hover:bg-white/5 hover:text-slate-200'
+                        isCompare ? 'bg-accent/20 text-accent' : 'text-muted hover:bg-hover hover:text-ink'
                       )}
                       title="Compare"
                     >
@@ -291,14 +291,14 @@ export default function VersionsPanel({ projectId, onRestored }) {
                     </button>
                     <button
                       onClick={() => setRestoreTarget(v)}
-                      className="rounded-lg p-2 text-slate-400 transition-colors hover:bg-white/5 hover:text-slate-200"
+                      className="rounded-lg p-2 text-muted transition-colors hover:bg-hover hover:text-ink"
                       title="Restore this version"
                     >
                       <RotateCcw className="h-4 w-4" />
                     </button>
                     <button
                       onClick={() => runMigration(v)}
-                      className="rounded-lg p-2 text-slate-400 transition-colors hover:bg-white/5 hover:text-slate-200"
+                      className="rounded-lg p-2 text-muted transition-colors hover:bg-hover hover:text-ink"
                       title="Generate database migration"
                     >
                       <Database className="h-4 w-4" />
@@ -307,16 +307,16 @@ export default function VersionsPanel({ projectId, onRestored }) {
                 </div>
 
                 {isSelected && (
-                  <div className="mt-3 border-t border-white/[0.06] pt-3">
-                    <p className="text-xs text-slate-400">{v.prompt}</p>
-                    <div className="mt-3 flex gap-1 overflow-x-auto rounded-lg border border-white/[0.06] bg-base-900/60 p-1">
+                  <div className="mt-3 border-t border-line pt-3">
+                    <p className="text-xs text-muted">{v.prompt}</p>
+                    <div className="mt-3 flex gap-1 overflow-x-auto rounded-lg border border-line bg-surface/60 p-1">
                       {['files', 'logs'].map((t) => (
                         <button
                           key={t}
                           onClick={() => setDetailTab(t)}
                           className={cn(
                             'flex items-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium capitalize transition-colors',
-                            detailTab === t ? 'bg-accent/15 text-white' : 'text-slate-400 hover:bg-white/5'
+                            detailTab === t ? 'bg-accent/15 text-ink' : 'text-muted hover:bg-hover'
                           )}
                         >
                           {t === 'files' ? <FileCode2 className="h-3.5 w-3.5" /> : <Terminal className="h-3.5 w-3.5" />}
@@ -329,17 +329,17 @@ export default function VersionsPanel({ projectId, onRestored }) {
                       detail ? (
                         <div className="mt-3 max-h-80 space-y-1 overflow-y-auto">
                           {detail.files.length === 0 ? (
-                            <p className="p-2 text-xs text-slate-500">No files in this snapshot.</p>
+                            <p className="p-2 text-xs text-muted">No files in this snapshot.</p>
                           ) : (
                             detail.files.map((f) => (
-                              <details key={f.path} className="group rounded-lg border border-white/[0.06] bg-base-900/60">
-                                <summary className="cursor-pointer list-none px-3 py-2 font-mono text-xs text-slate-300 transition-colors hover:bg-white/[0.03]">
+                              <details key={f.path} className="group rounded-lg border border-line bg-surface/60">
+                                <summary className="cursor-pointer list-none px-3 py-2 font-mono text-xs text-muted transition-colors hover:bg-hover">
                                   <span className="inline-flex items-center gap-2">
                                     <FileCode2 className="h-3.5 w-3.5 text-accent-soft" />
                                     {f.path}
                                   </span>
                                 </summary>
-                                <pre className="max-h-72 overflow-auto border-t border-white/[0.06] p-3 font-mono text-[11.5px] leading-relaxed text-slate-400">
+                                <pre className="max-h-72 overflow-auto border-t border-line p-3 font-mono text-[11.5px] leading-relaxed text-muted">
                                   <code>{f.content}</code>
                                 </pre>
                               </details>
@@ -347,20 +347,20 @@ export default function VersionsPanel({ projectId, onRestored }) {
                           )}
                         </div>
                       ) : (
-                        <p className="mt-3 flex items-center gap-2 text-xs text-slate-500">
+                        <p className="mt-3 flex items-center gap-2 text-xs text-muted">
                           <Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading snapshot…
                         </p>
                       )
                     ) : (
                       <div className="mt-3 max-h-80 space-y-1 overflow-y-auto">
                         {detail && detail.logs.length === 0 ? (
-                          <p className="p-2 text-xs text-slate-500">No build logs recorded for this version.</p>
+                          <p className="p-2 text-xs text-muted">No build logs recorded for this version.</p>
                         ) : (
                           detail?.logs.map((l, i) => (
                             <div key={`${i}-${l.createdAt}`} className="flex items-start gap-2 rounded px-2 py-1 font-mono text-[11px] leading-relaxed">
-                              <span className="mt-0.5 shrink-0 text-[10px] text-slate-600">{formatDateTime(l.createdAt)}</span>
-                              <span className="shrink-0 rounded bg-base-800 px-1 text-[9px] font-bold uppercase text-slate-400">{l.level}</span>
-                              <span className="shrink-0 font-semibold text-slate-500">[{l.source}]</span>
+                              <span className="mt-0.5 shrink-0 text-[10px] text-muted">{formatDateTime(l.createdAt)}</span>
+                              <span className="shrink-0 rounded bg-inset px-1 text-[9px] font-bold uppercase text-muted">{l.level}</span>
+                              <span className="shrink-0 font-semibold text-muted">[{l.source}]</span>
                               <span className={cn('break-words whitespace-pre-wrap', LEVEL_TONE[l.level] || LEVEL_TONE.info)}>{l.message}</span>
                             </div>
                           ))
@@ -377,12 +377,12 @@ export default function VersionsPanel({ projectId, onRestored }) {
 
       {/* Diff panel */}
       {diff && (
-        <div className="space-y-3 rounded-xl border border-white/[0.06] bg-base-900/50 p-4">
+        <div className="space-y-3 rounded-xl border border-line bg-surface/50 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-xs font-semibold text-slate-300">
+            <div className="flex items-center gap-2 text-xs font-semibold text-muted">
               <GitCompareArrows className="h-4 w-4 text-accent-soft" />
               {diff.aVersion.version}
-              <ArrowRight className="h-3.5 w-3.5 text-slate-500" />
+              <ArrowRight className="h-3.5 w-3.5 text-muted" />
               {diff.bVersion.version}
             </div>
             <div className="flex flex-wrap gap-1.5">
@@ -393,28 +393,28 @@ export default function VersionsPanel({ projectId, onRestored }) {
           </div>
 
           {diff.changes.length === 0 ? (
-            <p className="text-xs text-slate-500">The two versions are identical.</p>
+            <p className="text-xs text-muted">The two versions are identical.</p>
           ) : (
             <div className="max-h-96 space-y-2 overflow-y-auto">
               {diff.changes.map((c) => (
-                <details key={c.path} className="rounded-lg border border-white/[0.06] bg-base-950/50">
-                  <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 transition-colors hover:bg-white/[0.03]">
+                <details key={c.path} className="rounded-lg border border-line bg-canvas/50">
+                  <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 transition-colors hover:bg-hover">
                     <span className={cn('rounded px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider border', DIFF_TONE[c.status])}>
                       {c.status}
                     </span>
-                    <span className="truncate font-mono text-xs text-slate-300">{c.path}</span>
-                    {c.hunks && <span className="ml-auto text-[10px] text-slate-600">{c.hunks.length} lines</span>}
+                    <span className="truncate font-mono text-xs text-muted">{c.path}</span>
+                    {c.hunks && <span className="ml-auto text-[10px] text-muted">{c.hunks.length} lines</span>}
                   </summary>
-                  <pre className="max-h-72 overflow-auto border-t border-white/[0.06] p-3 font-mono text-[11.5px] leading-relaxed">
+                  <pre className="max-h-72 overflow-auto border-t border-line p-3 font-mono text-[11.5px] leading-relaxed">
                     <code>
                       {c.hunks.map((h, i) => (
                         <div
                           key={i}
                           className={cn(
                             'whitespace-pre-wrap',
-                            h.type === 'added' && 'bg-emerald-500/10 text-emerald-300',
-                            h.type === 'removed' && 'bg-rose-500/10 text-rose-300',
-                            h.type === 'context' && 'text-slate-500'
+                            h.type === 'added' && 'bg-emerald-500/10 text-emerald-800',
+                            h.type === 'removed' && 'bg-rose-500/10 text-rose-800',
+                            h.type === 'context' && 'text-muted'
                           )}
                         >
                           {h.type === 'added' ? '+' : h.type === 'removed' ? '-' : ' '}
@@ -446,7 +446,7 @@ export default function VersionsPanel({ projectId, onRestored }) {
           </>
         }
       >
-        <label className="mb-1 block text-xs font-medium text-slate-400">Notes (optional)</label>
+        <label className="mb-1 block text-xs font-medium text-muted">Notes (optional)</label>
         <textarea
           value={notes}
           onChange={(e) => setNotes(e.target.value)}
@@ -472,9 +472,9 @@ export default function VersionsPanel({ projectId, onRestored }) {
           </>
         }
       >
-        <p className="text-sm text-slate-400">
+        <p className="text-sm text-muted">
           This overwrites the current files with the {restoreTarget?.fileCount} files captured in{' '}
-          <span className="font-semibold text-white">{restoreTarget?.version}</span>. Build logs and other versions are kept.
+          <span className="font-semibold text-ink">{restoreTarget?.version}</span>. Build logs and other versions are kept.
         </p>
       </Modal>
 
@@ -491,7 +491,7 @@ export default function VersionsPanel({ projectId, onRestored }) {
           ) : (
             <>
               <Button variant="secondary" onClick={copyMigration}>
-                {copied === 'sql' ? <Check className="h-4 w-4 text-emerald-400" /> : <Copy className="h-4 w-4" />}
+                {copied === 'sql' ? <Check className="h-4 w-4 text-emerald-800" /> : <Copy className="h-4 w-4" />}
                 Copy SQL
               </Button>
               <Button onClick={downloadMigration}>
@@ -502,11 +502,11 @@ export default function VersionsPanel({ projectId, onRestored }) {
         }
       >
         {migrationLoading ? (
-          <p className="flex items-center gap-2 text-sm text-slate-400">
+          <p className="flex items-center gap-2 text-sm text-muted">
             <Loader2 className="h-4 w-4 animate-spin" /> Asking the AI model to generate a migration…
           </p>
         ) : migration?.error ? (
-          <p className="text-sm text-rose-400">{migration.error}</p>
+          <p className="text-sm text-rose-800">{migration.error}</p>
         ) : migration ? (
           <div className="space-y-3">
             <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -515,7 +515,7 @@ export default function VersionsPanel({ projectId, onRestored }) {
                 <Badge key={s} tone="violet">{s}</Badge>
               ))}
             </div>
-            <pre className="max-h-[50vh] overflow-auto rounded-lg border border-white/[0.06] bg-base-950/70 p-4 font-mono text-[12px] leading-relaxed text-emerald-200/90">
+            <pre className="max-h-[50vh] overflow-auto rounded-lg border border-line bg-canvas/70 p-4 font-mono text-[12px] leading-relaxed text-emerald-800/90">
               <code>{migration.sql}</code>
             </pre>
           </div>

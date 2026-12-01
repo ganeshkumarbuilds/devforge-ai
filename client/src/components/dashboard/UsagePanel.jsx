@@ -9,13 +9,13 @@ function Meter({ label, display, pct, tone = 'accent', icon: Icon, detail }) {
   return (
     <div>
       <div className="flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2 text-sm font-semibold text-white">
-          {Icon && <Icon className="h-4 w-4 text-slate-500" />}
+        <div className="flex items-center gap-2 text-sm font-semibold text-ink">
+          {Icon && <Icon className="h-4 w-4 text-muted" />}
           {label}
         </div>
-        <span className="text-sm font-extrabold text-white">{display}</span>
+        <span className="text-sm font-extrabold text-ink">{display}</span>
       </div>
-      <div className="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-base-800">
+      <div className="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-inset">
         <motion.div
           className={cn('h-full rounded-full', bar)}
           initial={{ width: 0 }}
@@ -23,7 +23,7 @@ function Meter({ label, display, pct, tone = 'accent', icon: Icon, detail }) {
           transition={{ duration: 0.8, ease: 'easeOut' }}
         />
       </div>
-      {detail && <p className="mt-1.5 text-xs text-slate-500">{detail}</p>}
+      {detail && <p className="mt-1.5 text-xs text-muted">{detail}</p>}
     </div>
   );
 }
@@ -43,12 +43,12 @@ export default function UsagePanel({ stats }) {
     <Card className="flex h-full flex-col gap-6 p-5">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/10 bg-base-800 text-accent-soft">
+          <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-line bg-inset text-accent-soft">
             <Cpu className="h-4 w-4" />
           </div>
           <div>
-            <h2 className="text-base font-bold text-white">Usage</h2>
-            <p className="text-xs text-slate-500">AI compute and storage this workspace</p>
+            <h2 className="text-base font-bold text-ink">Usage</h2>
+            <p className="text-xs text-muted">AI compute and storage this workspace</p>
           </div>
         </div>
       </div>
@@ -70,9 +70,9 @@ export default function UsagePanel({ stats }) {
           tone="emerald"
           detail={`${formatNumber(Math.round(storage / 1024))} KB of generated files on disk`}
         />
-        <div className="flex items-center gap-2 rounded-xl border border-white/[0.06] bg-base-800/60 p-3">
-          <Gauge className="h-4 w-4 shrink-0 text-slate-500" />
-          <p className="text-xs leading-relaxed text-slate-400">
+        <div className="flex items-center gap-2 rounded-xl border border-line bg-inset/60 p-3">
+          <Gauge className="h-4 w-4 shrink-0 text-muted" />
+          <p className="text-xs leading-relaxed text-muted">
             Estimates shown here refresh as your AI engineering team generates new projects.
           </p>
         </div>

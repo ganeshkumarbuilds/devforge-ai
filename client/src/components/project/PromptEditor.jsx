@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { motion } from 'framer-motion';
 import { Wand2, X, Layers, Code2, Database, LayoutTemplate } from 'lucide-react';
+import { useAuth } from '../../context/AuthContext';
 import Button from '../ui/Button';
 import { cn } from '../../lib/utils';
 
@@ -8,16 +9,23 @@ const STACK_PRESETS = [
   { label: 'Auto', icon: Layers, value: '' },
   { label: 'React + Express', icon: LayoutTemplate, value: 'React + Express' },
   { label: 'Next.js + Prisma', icon: Code2, value: 'Next.js + Prisma' },
+  { label: 'Custom stack', icon: Layers, value: 'custom' },
   { label: 'Full Stack TS', icon: Database, value: 'TypeScript Full Stack' },
 ];
 
 export default function PromptEditor({ onSubmit, loading, disabled, compact = false }) {
   const [prompt, setPrompt] = useState('');
-  const [stack, setStack] = useState('');
+  const { user } = useAuth();
+  const savedStack = user?.settings?.defaultStack || '';
+  const [stack, setStack] = useState(STACK_PRESETS.some(preset => preset.value === savedStack) ? savedStack : 'custom');
+
+  const [customStack, setCustomStack] = useState(savedStack);
+  const requestedStack = stack === 'custom' ? customStack.trim() : stack;
+  const ready = prompt.trim().length >= 10 && (stack !== 'custom' || Boolean(requestedStack));
 
   const handleSubmit = () => {
-    if (prompt.trim().length < 10 || loading || disabled) return;
-    onSubmit({ prompt: prompt.trim(), stack });
+    if (!ready || loading || disabled) return;
+    onSubmit({ prompt: prompt.trim(), stack: requestedStack });
   };
 
   const examples = compact
@@ -35,12 +43,14 @@ export default function PromptEditor({ onSubmit, loading, disabled, compact = fa
           <Wand2 className={compact ? 'h-4.5 w-4.5 h-[18px] w-[18px]' : 'h-5 w-5'} />
         </div>
         <div>
-          <h3 className={cn('font-bold text-white', compact ? 'text-base' : 'text-xl')}>Describe your app</h3>
-          <p className="text-xs text-slate-400">Tell the AI engineering team what to build.</p>
+          <h3 className={cn('font-bold text-ink', compact ? 'text-base' : 'text-xl')}>Describe your app</h3>
+          <p className="text-xs text-muted">Tell the AI engineering team what to build.</p>
         </div>
       </div>
 
       <textarea
+        aria-label="Project description"
+        maxLength={8000}
         value={prompt}
         onChange={(e) => setPrompt(e.target.value)}
         onKeyDown={(e) => {
@@ -58,7 +68,7 @@ export default function PromptEditor({ onSubmit, loading, disabled, compact = fa
               key={ex}
               type="button"
               onClick={() => setPrompt(ex)}
-              className="rounded-full border border-white/10 bg-base-800/70 px-3 py-1.5 text-xs text-slate-400 transition-colors hover:border-accent/40 hover:text-slate-200"
+              className="rounded-full border border-line bg-inset/70 px-3 py-1.5 text-xs text-muted transition-colors hover:border-accent/40 hover:text-ink"
             >
               {ex}
             </button>
@@ -72,12 +82,13 @@ export default function PromptEditor({ onSubmit, loading, disabled, compact = fa
             <button
               key={label}
               type="button"
+              aria-pressed={stack === value}
               onClick={() => setStack(value)}
               className={cn(
                 'inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition-all duration-200',
                 stack === value
                   ? 'border-accent/60 bg-accent/15 text-accent-soft'
-                  : 'border-white/10 bg-base-800/60 text-slate-400 hover:border-white/20 hover:text-slate-200'
+                  : 'border-line bg-inset/60 text-muted hover:border-line hover:text-ink'
               )}
             >
               <Icon className="h-3.5 w-3.5" />
@@ -89,7 +100,7 @@ export default function PromptEditor({ onSubmit, loading, disabled, compact = fa
         <Button
           onClick={handleSubmit}
           loading={loading}
-          disabled={disabled || prompt.trim().length < 10}
+          disabled={disabled || !ready}
           size="lg"
           className="sm:self-auto"
         >
@@ -98,7 +109,16 @@ export default function PromptEditor({ onSubmit, loading, disabled, compact = fa
         </Button>
       </div>
 
-      <p className="mt-3 text-xs text-slate-500">
+      {stack === 'custom' && (
+        <label className="mt-4 block text-sm font-medium text-ink">
+          Requested technologies
+          <input className="input-field mt-2" value={customStack} maxLength={100}
+            placeholder="For example, Vue with FastAPI and PostgreSQL"
+            onChange={event => setCustomStack(event.target.value)} />
+          <span className="mt-1 block text-xs text-muted">Generation follows this request. Build verification runs the generated Dockerfile and checks the application on port 8080.</span>
+        </label>
+      )}
+      <p className="mt-3 text-xs text-muted">
         {prompt.trim().length < 10
           ? `Minimum 10 characters — ${prompt.trim().length}/10`
           : 'Press Ctrl+Enter to generate'}
@@ -108,14 +128,14 @@ export default function PromptEditor({ onSubmit, loading, disabled, compact = fa
         <motion.div
           initial={{ opacity: 0, y: 6 }}
           animate={{ opacity: 1, y: 0 }}
-          className="mt-4 flex items-center gap-3 rounded-xl border border-amber-500/25 bg-amber-500/10 p-3.5 text-sm text-amber-300"
+          className="mt-4 flex items-center gap-3 rounded-xl border border-amber-500/25 bg-amber-500/10 p-3.5 text-sm text-amber-800"
         >
           <div className="flex h-5 w-5 shrink-0 items-center justify-center">
             <X className="h-4 w-4" />
           </div>
           <p>
             OpenRouter is not configured. Add your API key in{' '}
-            <code className="rounded bg-black/30 px-1.5 py-0.5 font-mono text-xs">server/src/services/openrouterService.js</code> and restart the
+            <code className="rounded bg-inset px-1.5 py-0.5 font-mono text-xs">server/.env</code> and restart the
             server.
           </p>
         </motion.div>

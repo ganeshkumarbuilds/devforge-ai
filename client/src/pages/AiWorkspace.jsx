@@ -30,12 +30,12 @@ function WelcomeScreen({ onSuggestion }) {
   return (
     <div className="flex h-full flex-col items-center justify-center gap-8 px-6">
       <div className="flex flex-col items-center gap-4 text-center">
-        <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-accent to-violet-600 shadow-lg shadow-accent/30">
-          <Bot className="h-8 w-8 text-white" />
+        <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-accent shadow-lg shadow-accent/30">
+          <Bot className="h-8 w-8 text-ink" />
         </div>
         <div>
-          <h1 className="text-2xl font-extrabold text-white">AI Workspace</h1>
-          <p className="mt-1 text-sm text-slate-400">
+          <h1 className="text-2xl font-extrabold text-ink">AI Workspace</h1>
+          <p className="mt-1 text-sm text-muted">
             Your software engineering copilot. Ask anything — from architecture to debugging.
           </p>
         </div>
@@ -49,13 +49,13 @@ function WelcomeScreen({ onSuggestion }) {
             animate={{ opacity: 1, y: 0 }}
             transition={{ delay: 0.08 * i }}
             onClick={() => onSuggestion(prompt)}
-            className="group flex flex-col items-start gap-3 rounded-2xl border border-white/[0.06] bg-base-850 p-4 text-left transition-all duration-200 hover:border-accent/40 hover:bg-base-800"
+            className="group flex flex-col items-start gap-3 rounded-2xl border border-line bg-surface p-4 text-left transition-all duration-200 hover:border-accent/40 hover:bg-inset"
           >
             <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-accent/15 text-accent-soft transition-colors group-hover:bg-accent/25">
               <Icon className="h-4 w-4" />
             </div>
-            <span className="text-sm font-semibold text-slate-200">{title}</span>
-            <span className="text-xs leading-relaxed text-slate-500">{prompt}</span>
+            <span className="text-sm font-semibold text-ink">{title}</span>
+            <span className="text-xs leading-relaxed text-muted">{prompt}</span>
           </motion.button>
         ))}
       </div>
@@ -122,7 +122,7 @@ export default function AiWorkspace() {
   return (
     <div className="flex h-[calc(100dvh-4rem)] -mx-4 -my-6 overflow-hidden sm:-mx-6 lg:-mx-8 lg:-my-8">
       {/* Desktop conversation sidebar */}
-      <aside className="hidden w-72 shrink-0 border-r border-white/[0.06] md:block">
+      <aside className="hidden w-72 shrink-0 border-r border-line md:block">
         <ChatSidebar
           conversations={conversations}
           activeId={activeId}
@@ -172,26 +172,26 @@ export default function AiWorkspace() {
       </AnimatePresence>
 
       {/* Main chat area */}
-      <div className="flex min-w-0 flex-1 flex-col bg-base-950">
-        <header className="flex h-14 shrink-0 items-center gap-3 border-b border-white/[0.06] px-4">
+      <div className="flex min-w-0 flex-1 flex-col bg-canvas">
+        <header className="flex h-14 shrink-0 items-center gap-3 border-b border-line px-4">
           <button
             onClick={() => setSidebarOpen(true)}
-            className="rounded-lg p-2 text-slate-400 transition-colors hover:bg-white/5 hover:text-slate-200 md:hidden"
+            className="rounded-lg p-2 text-muted transition-colors hover:bg-hover hover:text-ink md:hidden"
             aria-label="Open conversations"
           >
             <PanelLeft className="h-5 w-5" />
           </button>
           <div className="min-w-0 flex-1">
-            <h1 className="truncate text-sm font-bold text-white">
+            <h1 className="truncate text-sm font-bold text-ink">
               {conversation?.title || 'AI Workspace'}
             </h1>
-            <p className="hidden text-[11px] text-slate-500 sm:block">
+            <p className="hidden text-[11px] text-muted sm:block">
               {conversation ? `${conversation.messageCount ?? messages.length} messages` : 'Start a conversation'}
             </p>
           </div>
           <button
             onClick={newConversation}
-            className="rounded-lg px-3 py-1.5 text-xs font-medium text-slate-400 transition-colors hover:bg-white/5 hover:text-slate-200"
+            className="rounded-lg px-3 py-1.5 text-xs font-medium text-muted transition-colors hover:bg-hover hover:text-ink"
           >
             New chat
           </button>
@@ -218,7 +218,7 @@ export default function AiWorkspace() {
           </div>
         </div>
 
-        <div className="shrink-0 border-t border-white/[0.06] p-3 sm:p-4">
+        <div className="shrink-0 border-t border-line p-3 sm:p-4">
           <ChatInput onSend={handleSend} onStop={stop} streaming={streaming} />
         </div>
       </div>

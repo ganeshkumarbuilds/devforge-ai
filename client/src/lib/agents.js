@@ -3,7 +3,7 @@ export const AGENTS = [
     role: 'product-manager',
     displayName: 'Product Manager',
     icon: 'clipboard',
-    color: '#a78bfa',
+    color: '#52765b',
     blurb: 'Turns your idea into a precise, buildable product spec.',
   },
   {

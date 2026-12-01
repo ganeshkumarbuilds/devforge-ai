@@ -25,8 +25,8 @@ export function ProjectCard({ project, index = 0, onDelete, onToggleFavorite }) 
   const iconBg = busy
     ? 'bg-accent/15 text-accent-soft'
     : status === 'failed' || status === 'validation_failed'
-      ? 'bg-rose-500/15 text-rose-400'
-      : 'bg-emerald-500/15 text-emerald-400';
+      ? 'bg-rose-500/15 text-rose-800'
+      : 'bg-emerald-500/15 text-emerald-800';
   const favorite = Boolean(project.favorite);
 
   return (
@@ -44,11 +44,11 @@ export function ProjectCard({ project, index = 0, onDelete, onToggleFavorite }) 
             </div>
             <div className="min-w-0">
               <Link to={`/app/projects/${project.id}`} className="block">
-                <h3 className="truncate text-sm font-bold text-white transition-colors group-hover:text-accent-soft">
+                <h3 className="truncate text-sm font-bold text-ink transition-colors group-hover:text-accent-soft">
                   {project.title}
                 </h3>
               </Link>
-              <p className="text-xs text-slate-500">Created {formatDate(project.createdAt)}</p>
+              <p className="text-xs text-muted">Created {formatDate(project.createdAt)}</p>
             </div>
           </div>
 
@@ -59,15 +59,15 @@ export function ProjectCard({ project, index = 0, onDelete, onToggleFavorite }) 
               className={cn(
                 'rounded-lg p-1.5 transition-all duration-200',
                 favorite
-                  ? 'text-amber-400 hover:bg-amber-500/10'
-                  : 'text-slate-500 hover:bg-white/5 hover:text-amber-300'
+                  ? 'text-amber-800 hover:bg-amber-500/10'
+                  : 'text-muted hover:bg-hover hover:text-amber-800'
               )}
             >
               <Star className={cn('h-[18px] w-[18px]', favorite && 'fill-amber-400')} />
             </button>
             <button
               onClick={() => setMenuOpen((v) => !v)}
-              className="rounded-lg p-1.5 text-slate-500 transition-colors hover:bg-white/5 hover:text-slate-200"
+              className="rounded-lg p-1.5 text-muted transition-colors hover:bg-hover hover:text-ink"
               aria-label="Project options"
             >
               <MoreHorizontal className="h-[18px] w-[18px]" />
@@ -75,20 +75,20 @@ export function ProjectCard({ project, index = 0, onDelete, onToggleFavorite }) 
             {menuOpen && (
               <>
                 <div className="fixed inset-0 z-40" onClick={() => setMenuOpen(false)} />
-                <div className="absolute right-0 z-50 mt-1 w-44 overflow-hidden rounded-xl border border-white/10 bg-base-850 shadow-xl">
+                <div className="absolute right-0 z-50 mt-1 w-44 overflow-hidden rounded-xl border border-line bg-surface shadow-xl">
                   <Link
                     to={`/app/projects/${project.id}`}
                     onClick={() => setMenuOpen(false)}
-                    className="flex items-center gap-2.5 px-3 py-2.5 text-sm text-slate-300 transition-colors hover:bg-white/5"
+                    className="flex items-center gap-2.5 px-3 py-2.5 text-sm text-muted transition-colors hover:bg-hover"
                   >
-                    <Eye className="h-4 w-4 text-slate-500" /> Open workspace
+                    <Eye className="h-4 w-4 text-muted" /> Open workspace
                   </Link>
                   <button
                     onClick={() => {
                       setMenuOpen(false);
                       if (onDelete) onDelete(project);
                     }}
-                    className="flex w-full items-center gap-2.5 px-3 py-2.5 text-sm text-rose-300 transition-colors hover:bg-rose-500/10"
+                    className="flex w-full items-center gap-2.5 px-3 py-2.5 text-sm text-rose-800 transition-colors hover:bg-rose-500/10"
                   >
                     <Trash2 className="h-4 w-4" /> Delete
                   </button>
@@ -98,7 +98,7 @@ export function ProjectCard({ project, index = 0, onDelete, onToggleFavorite }) 
           </div>
         </div>
 
-        <p className="mt-3 line-clamp-2 flex-1 text-sm leading-relaxed text-slate-400">
+        <p className="mt-3 line-clamp-2 flex-1 text-sm leading-relaxed text-muted">
           {truncate(project.description, 140)}
         </p>
 
@@ -109,8 +109,8 @@ export function ProjectCard({ project, index = 0, onDelete, onToggleFavorite }) 
           <Badge tone="violet">{project.stack || 'Auto'}</Badge>
         </div>
 
-        <div className="mt-4 flex items-center justify-between border-t border-white/[0.06] pt-4">
-          <div className="flex items-center gap-4 text-xs text-slate-500">
+        <div className="mt-4 flex items-center justify-between border-t border-line pt-4">
+          <div className="flex items-center gap-4 text-xs text-muted">
             <span className="inline-flex items-center gap-1.5">
               <FileCode2 className="h-3.5 w-3.5" />
               {project.fileCount ?? 0} files

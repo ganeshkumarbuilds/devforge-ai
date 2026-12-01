@@ -1,0 +1,120 @@
+"""Run with python -m unittest discover -s tests from the server directory.
+
+Set DEVFORGE_TEST_DATABASE_URL to a disposable PostgreSQL database. Each test
+run creates its own isolated schema. Model replies and Docker are test doubles.
+"""
+
+import hashlib
+import io
+import json
+import os
+import unittest
+import zipfile
+from unittest.mock import patch
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from uuid import uuid4
+
+import psycopg
+from fastapi.testclient import TestClient
+from psycopg import sql
+
+
+@unittest.skipUnless(
+    os.getenv("DEVFORGE_TEST_DATABASE_URL"), "Requires disposable PostgreSQL"
+)
+class ApiContractTest(unittest.TestCase):
+    def setUp(self):
+        url = os.environ["DEVFORGE_TEST_DATABASE_URL"]
+        schema = "devforge_test_" + uuid4().hex
+        conn = psycopg.connect(url, autocommit=True)
+        self.addCleanup(conn.close)
+        conn.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
+        self.addCleanup(
+            conn.execute,
+            sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema)),
+        )
+        parts = urlsplit(url)
+        query = dict(parse_qsl(parts.query), schema=schema)
+        self.enterContext(
+            patch.dict(
+                os.environ,
+                {
+                    "DATABASE_URL": urlunsplit(parts._replace(query=urlencode(query))),
+                    "OPENROUTER_API_KEY": "test-only",
+                    "JWT_SECRET": "local-test-key-with-at-least-32-characters",
+                },
+            )
+        )
+        from app.main import app
+        from app.migrate import migrate
+
+        self.client = self.enterContext(TestClient(app))
+        migrate()
+        migrate()
+
+    def register(self, name):
+        r = self.client.post(
+            "/api/auth/register",
+            json={
+                "email": f"{name}@example.test",
+                "name": name,
+                "password": "test-only-password",
+            },
+        )
+        self.assertEqual(r.status_code, 201, r.text)
+        return {
+            "Authorization": "Bearer " + r.json()["token"],
+            "X-Session-Token": r.headers["X-Session-Token"],
+        }
+
+    def test_project_lifecycle_and_ownership(self):
+        from app import runner, workflow
+
+        owner = self.register("owner")
+        other = self.register("other")
+
+        def model(messages):
+            yield json.dumps(
+                {
+                    "title": "Fixture",
+                    "summary": "Done",
+                    "files": [{"path": "README.md", "content": "source bytes"}],
+                }
+            )
+
+        with patch.object(workflow, "deltas", model), patch.object(
+            runner, "build"
+        ), patch.object(runner, "restart"):
+            created = self.client.post(
+                "/api/projects/generate",
+                headers=owner,
+                json={"prompt": "Generate a fixture project", "stack": "Python"},
+            )
+        self.assertEqual(created.status_code, 202, created.text)
+        path = "/api/projects/" + created.json()["project"]["id"]
+        project = self.client.get(path, headers=owner).json()
+        self.assertEqual(
+            project["project"]["status"], "completed", project["project"]["error"]
+        )
+        self.assertEqual(len(project["agents"]), 8)
+        self.assertTrue(project["validation"]["ok"])
+        response = self.client.get(path + "/download", headers=owner)
+        self.assertEqual(
+            response.status_code, 200, response.text[:100] if response.is_error else ""
+        )
+        self.assertEqual(
+            response.headers["X-Archive-SHA256"],
+            hashlib.sha256(response.content).hexdigest(),
+        )
+        with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+            self.assertEqual(archive.read("README.md"), b"source bytes")
+        self.assertEqual(
+            self.client.get(path + "/download", headers=other).status_code, 404
+        )
+        self.assertEqual(
+            self.client.get("/api/public/overview").json()["counts"]["projects"], 1
+        )
+        self.client.post("/api/auth/logout", headers=owner)
+        self.assertEqual(
+            self.client.get("/api/auth/me", headers=owner).status_code, 401
+        )

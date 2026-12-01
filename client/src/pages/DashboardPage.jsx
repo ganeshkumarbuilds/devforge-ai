@@ -150,11 +150,11 @@ export default function DashboardPage() {
         <motion.h1
           initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
-          className="text-2xl font-extrabold text-white sm:text-3xl"
+          className="text-2xl font-extrabold text-ink sm:text-3xl"
         >
           Welcome back, {firstName}
         </motion.h1>
-        <p className="text-sm text-slate-400">Describe an app and watch your AI engineering team build it.</p>
+        <p className="text-sm text-muted">Describe an app and watch your AI engineering team build it.</p>
       </div>
 
       {/* Generate */}
@@ -212,12 +212,12 @@ export default function DashboardPage() {
       {favorites.length > 0 && (
         <div className="space-y-4">
           <div className="flex items-center gap-2">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/10 bg-base-800 text-amber-400">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-line bg-inset text-amber-800">
               <Star className="h-4.5 w-4.5 fill-amber-400" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-white">Favorites</h2>
-              <p className="text-xs text-slate-500">Your pinned projects for quick access</p>
+              <h2 className="text-base font-bold text-ink">Favorites</h2>
+              <p className="text-xs text-muted">Your pinned projects for quick access</p>
             </div>
           </div>
           <FavoritesRow favorites={favorites} />
@@ -235,7 +235,7 @@ export default function DashboardPage() {
       <div id="projects-section" className="scroll-mt-6 space-y-5">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-2">
-            <h2 className="text-lg font-bold text-white">Your projects</h2>
+            <h2 className="text-lg font-bold text-ink">Your projects</h2>
             {counts.running > 0 && (
               <span className="chip border border-accent/30 bg-accent/10 text-accent-soft">
                 <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-accent" />
@@ -243,21 +243,21 @@ export default function DashboardPage() {
               </span>
             )}
             {counts.validating > 0 && (
-              <span className="chip border border-amber-500/30 bg-amber-500/10 text-amber-300">
+              <span className="chip border border-amber-500/30 bg-amber-500/10 text-amber-800">
                 <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-amber-400" />
                 {counts.validating} validating
               </span>
             )}
             {counts.recovering > 0 && (
-              <span className="chip border border-violet-500/30 bg-violet-500/10 text-violet-300">
-                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-violet-400" />
+              <span className="chip border border-accent/30 bg-accent/10 text-accent">
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-accent" />
                 {counts.recovering} AI repairing
               </span>
             )}
           </div>
           <div className="flex items-center gap-2">
             <div className="relative">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
               <input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
@@ -280,7 +280,7 @@ export default function DashboardPage() {
                 'rounded-full border px-4 py-1.5 text-xs font-medium transition-all duration-200',
                 filters.status === f.key
                   ? 'border-accent/60 bg-accent/15 text-accent-soft'
-                  : 'border-white/10 bg-base-800/60 text-slate-400 hover:border-white/20 hover:text-slate-200'
+                  : 'border-line bg-inset/60 text-muted hover:border-line hover:text-ink'
               )}
             >
               {f.label}
@@ -296,13 +296,13 @@ export default function DashboardPage() {
           </div>
         ) : filtered.length === 0 ? (
           <div className="card-surface flex flex-col items-center justify-center gap-3 p-14 text-center">
-            <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-base-800 text-slate-500">
+            <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-inset text-muted">
               {search || filters.status ? <Search className="h-6 w-6" /> : <Inbox className="h-6 w-6" />}
             </div>
-            <p className="font-semibold text-white">
+            <p className="font-semibold text-ink">
               {search || filters.status ? 'No projects match your filters' : 'No projects yet'}
             </p>
-            <p className="max-w-sm text-sm text-slate-400">
+            <p className="max-w-sm text-sm text-muted">
               {search || filters.status
                 ? 'Try adjusting your search or filter.'
                 : 'Generate your first project using the editor above.'}
@@ -329,13 +329,13 @@ export default function DashboardPage() {
 
       {/* OpenRouter warning */}
       {!aiReady && (
-        <div className="flex items-start gap-3 rounded-2xl border border-amber-500/25 bg-amber-500/10 p-4 text-sm text-amber-300">
+        <div className="flex items-start gap-3 rounded-2xl border border-amber-500/25 bg-amber-500/10 p-4 text-sm text-amber-800">
           <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" />
           <div>
             <p className="font-semibold">OpenRouter is not configured</p>
-            <p className="mt-0.5 text-amber-200/80">
+            <p className="mt-0.5 text-amber-800/80">
               Add your API key in{' '}
-              <code className="rounded bg-black/30 px-1.5 py-0.5 font-mono text-xs">server/src/services/openrouterService.js</code> and restart the
+              <code className="rounded bg-inset px-1.5 py-0.5 font-mono text-xs">server/.env</code> and restart the
               server. Existing projects remain available.
             </p>
           </div>
@@ -359,9 +359,9 @@ export default function DashboardPage() {
           </>
         }
       >
-        <p className="text-sm text-slate-400">
+        <p className="text-sm text-muted">
           Are you sure you want to delete{' '}
-          <span className="font-semibold text-white">"{deleteTarget?.title}"</span>? This action cannot be undone.
+          <span className="font-semibold text-ink">"{deleteTarget?.title}"</span>? This action cannot be undone.
         </p>
       </Modal>
     </div>

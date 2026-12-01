@@ -11,7 +11,7 @@ const Input = forwardRef(function Input({ label, error, icon: Icon, rightElement
       )}
       <div className="relative">
         {Icon && (
-          <Icon className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+          <Icon className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
         )}
         <input
           ref={ref}
@@ -21,7 +21,7 @@ const Input = forwardRef(function Input({ label, error, icon: Icon, rightElement
         />
         {rightElement && <div className="absolute right-2 top-1/2 -translate-y-1/2">{rightElement}</div>}
       </div>
-      {error && <p className="mt-1.5 text-xs text-rose-400">{error}</p>}
+      {error && <p className="mt-1.5 text-xs text-rose-800">{error}</p>}
     </div>
   );
 });

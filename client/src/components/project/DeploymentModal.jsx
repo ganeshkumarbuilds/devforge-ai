@@ -92,7 +92,7 @@ export default function DeploymentModal({ projectId, open, onClose }) {
         <>
           <Button variant="ghost" onClick={onClose}>Close</Button>
           <Button variant="secondary" onClick={copyFile} disabled={!selectedFile}>
-            {copied === selectedFile?.path ? <Check className="h-4 w-4 text-emerald-400" /> : <Copy className="h-4 w-4" />}
+            {copied === selectedFile?.path ? <Check className="h-4 w-4 text-emerald-800" /> : <Copy className="h-4 w-4" />}
             Copy
           </Button>
           <Button variant="secondary" onClick={downloadSingle} disabled={!selectedFile}>
@@ -105,17 +105,17 @@ export default function DeploymentModal({ projectId, open, onClose }) {
       }
     >
       {loading ? (
-        <p className="flex items-center gap-2 text-sm text-slate-400">
+        <p className="flex items-center gap-2 text-sm text-muted">
           <Loader2 className="h-4 w-4 animate-spin" /> Generating deployment configuration…
         </p>
       ) : !data ? (
-        <p className="text-sm text-slate-400">No deployment configuration available.</p>
+        <p className="text-sm text-muted">No deployment configuration available.</p>
       ) : (
         <div className="grid gap-4 lg:grid-cols-[240px_1fr]">
           {/* File list */}
           <div className="max-h-[60vh] space-y-3 overflow-y-auto pr-1">
             <div>
-              <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-500">Supported platforms</p>
+              <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted">Supported platforms</p>
               <div className="flex flex-wrap gap-1.5">
                 {['Render', 'Railway', 'Vercel', 'Netlify'].map((p) => (
                   <Badge key={p} tone="accent">{p}</Badge>
@@ -127,7 +127,7 @@ export default function DeploymentModal({ projectId, open, onClose }) {
               if (!items.length) return null;
               return (
                 <div key={g.label}>
-                  <p className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-600">{g.label}</p>
+                  <p className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-muted">{g.label}</p>
                   <div className="space-y-0.5">
                     {items.map((f) => (
                       <button
@@ -135,7 +135,7 @@ export default function DeploymentModal({ projectId, open, onClose }) {
                         onClick={() => setSelected(f.path)}
                         className={cn(
                           'block w-full truncate rounded-md px-2 py-1 text-left font-mono text-xs transition-colors',
-                          selected === f.path ? 'bg-accent/15 text-white' : 'text-slate-400 hover:bg-white/5 hover:text-slate-200'
+                          selected === f.path ? 'bg-accent/15 text-ink' : 'text-muted hover:bg-hover hover:text-ink'
                         )}
                       >
                         {f.path}
@@ -148,14 +148,14 @@ export default function DeploymentModal({ projectId, open, onClose }) {
           </div>
 
           {/* Preview */}
-          <div className="min-w-0 overflow-hidden rounded-lg border border-white/[0.06] bg-base-950/80">
-            <div className="flex h-9 items-center justify-between gap-2 border-b border-white/[0.06] bg-base-900/60 px-3">
-              <span className="truncate font-mono text-xs text-slate-300">{selectedFile?.path}</span>
-              <button onClick={copyFile} className="rounded p-1 text-slate-400 hover:text-slate-200" title="Copy file">
-                {copied === selectedFile?.path ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+          <div className="min-w-0 overflow-hidden rounded-lg border border-line bg-canvas/80">
+            <div className="flex h-9 items-center justify-between gap-2 border-b border-line bg-surface/60 px-3">
+              <span className="truncate font-mono text-xs text-muted">{selectedFile?.path}</span>
+              <button onClick={copyFile} className="rounded p-1 text-muted hover:text-ink" title="Copy file">
+                {copied === selectedFile?.path ? <Check className="h-3.5 w-3.5 text-emerald-800" /> : <Copy className="h-3.5 w-3.5" />}
               </button>
             </div>
-            <pre className="h-[44vh] overflow-auto p-3 font-mono text-[11.5px] leading-relaxed text-slate-300">
+            <pre className="h-[44vh] overflow-auto p-3 font-mono text-[11.5px] leading-relaxed text-muted">
               <code>{selectedFile?.content}</code>
             </pre>
           </div>

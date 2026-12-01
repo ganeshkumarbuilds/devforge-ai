@@ -4,7 +4,7 @@ export function Skeleton({ className }) {
   return (
     <div
       className={cn(
-        'animate-shimmer rounded-lg bg-gradient-to-r from-base-700 via-base-600 to-base-700 bg-[length:200%_100%]',
+        'animate-shimmer rounded-lg bg-gradient-to-r from-track via-line to-track bg-[length:200%_100%]',
         className
       )}
     />

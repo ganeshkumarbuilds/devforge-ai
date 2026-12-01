@@ -10,12 +10,12 @@ export default function RecentProjects({ projects = [], onViewAll }) {
     <Card className="flex h-full flex-col p-5">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/10 bg-base-800 text-accent-soft">
+          <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-line bg-inset text-accent-soft">
             <FolderGit2 className="h-4 w-4" />
           </div>
           <div>
-            <h2 className="text-base font-bold text-white">Recent generations</h2>
-            <p className="text-xs text-slate-500">Latest projects built by your AI team</p>
+            <h2 className="text-base font-bold text-ink">Recent generations</h2>
+            <p className="text-xs text-muted">Latest projects built by your AI team</p>
           </div>
         </div>
         {onViewAll && (
@@ -28,9 +28,9 @@ export default function RecentProjects({ projects = [], onViewAll }) {
         )}
       </div>
 
-      <div className="mt-4 flex flex-1 flex-col divide-y divide-white/[0.06]">
+      <div className="mt-4 flex flex-1 flex-col divide-y divide-line">
         {projects.length === 0 && (
-          <p className="py-8 text-center text-sm text-slate-500">No projects generated yet.</p>
+          <p className="py-8 text-center text-sm text-muted">No projects generated yet.</p>
         )}
         {projects.map((p, i) => {
           const tone = statusTone(p.status);
@@ -44,7 +44,7 @@ export default function RecentProjects({ projects = [], onViewAll }) {
             >
               <Link
                 to={`/app/projects/${p.id}`}
-                className="group flex items-center gap-3 rounded-xl px-2 py-3 transition-colors hover:bg-white/5"
+                className="group flex items-center gap-3 rounded-xl px-2 py-3 transition-colors hover:bg-hover"
               >
                 <div
                   className={cn(
@@ -52,8 +52,8 @@ export default function RecentProjects({ projects = [], onViewAll }) {
                     busy
                       ? 'bg-accent/15 text-accent-soft'
                       : p.status === 'failed' || p.status === 'validation_failed'
-                        ? 'bg-rose-500/15 text-rose-400'
-                        : 'bg-emerald-500/15 text-emerald-400'
+                        ? 'bg-rose-500/15 text-rose-800'
+                        : 'bg-emerald-500/15 text-emerald-800'
                   )}
                 >
                   {busy ? (
@@ -67,10 +67,10 @@ export default function RecentProjects({ projects = [], onViewAll }) {
                   )}
                 </div>
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-semibold text-white transition-colors group-hover:text-accent-soft">
+                  <p className="truncate text-sm font-semibold text-ink transition-colors group-hover:text-accent-soft">
                     {p.title}
                   </p>
-                  <p className="truncate text-xs text-slate-500">
+                  <p className="truncate text-xs text-muted">
                     {truncate(p.description, 60)} · {timeAgo(p.createdAt)}
                   </p>
                 </div>
@@ -78,7 +78,7 @@ export default function RecentProjects({ projects = [], onViewAll }) {
                   <Badge tone={tone} dot pulse={busy}>
                     {projectStatusLabel(p.status)}
                   </Badge>
-                  <span className="inline-flex items-center gap-1 text-xs text-slate-500">
+                  <span className="inline-flex items-center gap-1 text-xs text-muted">
                     <FileCode2 className="h-3.5 w-3.5" /> {p.fileCount ?? 0}
                   </span>
                 </div>

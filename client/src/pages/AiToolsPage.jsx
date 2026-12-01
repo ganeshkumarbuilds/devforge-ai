@@ -15,18 +15,18 @@ function WelcomeScreen({ tool, onExample }) {
   return (
     <div className="flex h-full flex-col items-center justify-center gap-8 px-6">
       <div className="flex flex-col items-center gap-4 text-center">
-        <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-accent to-violet-600 shadow-lg shadow-accent/30">
-          <ToolIcon name={tool.icon} size={30} className="text-white" />
+        <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-accent shadow-lg shadow-accent/30">
+          <ToolIcon name={tool.icon} size={30} className="text-ink" />
         </div>
         <div className="max-w-xl">
-          <h1 className="text-2xl font-extrabold text-white">{tool.name}</h1>
-          <p className="mt-2 text-sm leading-relaxed text-slate-400">{tool.description}</p>
+          <h1 className="text-2xl font-extrabold text-ink">{tool.name}</h1>
+          <p className="mt-2 text-sm leading-relaxed text-muted">{tool.description}</p>
         </div>
       </div>
 
       {tool.examples?.length > 0 && (
         <div className="w-full max-w-2xl">
-          <p className="mb-3 flex items-center justify-center gap-1.5 text-xs font-semibold uppercase tracking-widest text-slate-500">
+          <p className="mb-3 flex items-center justify-center gap-1.5 text-xs font-semibold uppercase tracking-widest text-muted">
             <Sparkles className="h-3.5 w-3.5" /> Try one of these
           </p>
           <div className="grid gap-3 sm:grid-cols-2">
@@ -37,12 +37,12 @@ function WelcomeScreen({ tool, onExample }) {
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ delay: 0.06 * i }}
                 onClick={() => onExample(ex)}
-                className="group flex items-start gap-3 rounded-2xl border border-white/[0.06] bg-base-850 p-4 text-left transition-all duration-200 hover:border-accent/40 hover:bg-base-800"
+                className="group flex items-start gap-3 rounded-2xl border border-line bg-surface p-4 text-left transition-all duration-200 hover:border-accent/40 hover:bg-inset"
               >
                 <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-accent/15 text-accent-soft transition-colors group-hover:bg-accent/25">
                   <ToolIcon name={tool.icon} size={15} />
                 </span>
-                <span className="text-sm leading-relaxed text-slate-400 transition-colors group-hover:text-slate-300">
+                <span className="text-sm leading-relaxed text-muted transition-colors group-hover:text-muted">
                   {ex}
                 </span>
               </motion.button>
@@ -116,7 +116,7 @@ export default function AiToolsPage() {
       <div className="flex h-[calc(100dvh-4rem)] items-center justify-center">
         <div className="flex flex-col items-center gap-3">
           <Spinner />
-          <p className="text-sm text-slate-500">Loading AI tools…</p>
+          <p className="text-sm text-muted">Loading AI tools…</p>
         </div>
       </div>
     );
@@ -126,9 +126,9 @@ export default function AiToolsPage() {
     return (
       <div className="flex h-[calc(100dvh-4rem)] items-center justify-center">
         <div className="flex max-w-sm flex-col items-center gap-3 rounded-2xl border border-rose-500/25 bg-rose-500/10 p-8 text-center">
-          <Inbox className="h-8 w-8 text-rose-400" />
-          <p className="font-semibold text-white">Could not load AI tools</p>
-          <p className="text-sm text-rose-200/80">{toolsError}</p>
+          <Inbox className="h-8 w-8 text-rose-800" />
+          <p className="font-semibold text-ink">Could not load AI tools</p>
+          <p className="text-sm text-rose-800/80">{toolsError}</p>
           <Button variant="secondary" onClick={() => chat.reset()}>
             <RotateCcw className="h-4 w-4" /> Retry
           </Button>
@@ -140,7 +140,7 @@ export default function AiToolsPage() {
   return (
     <div className="flex h-[calc(100dvh-4rem)] -mx-4 -my-6 overflow-hidden sm:-mx-6 lg:-mx-8 lg:-my-8">
       {/* Desktop tool sidebar */}
-      <aside className="hidden w-72 shrink-0 border-r border-white/[0.06] md:block">{sidebar}</aside>
+      <aside className="hidden w-72 shrink-0 border-r border-line md:block">{sidebar}</aside>
 
       {/* Mobile tool sidebar */}
       <AnimatePresence>
@@ -167,11 +167,11 @@ export default function AiToolsPage() {
       </AnimatePresence>
 
       {/* Main chat area */}
-      <div className="flex min-w-0 flex-1 flex-col bg-base-950">
-        <header className="flex h-14 shrink-0 items-center gap-3 border-b border-white/[0.06] px-4">
+      <div className="flex min-w-0 flex-1 flex-col bg-canvas">
+        <header className="flex h-14 shrink-0 items-center gap-3 border-b border-line px-4">
           <button
             onClick={() => setSidebarOpen(true)}
-            className="rounded-lg p-2 text-slate-400 transition-colors hover:bg-white/5 hover:text-slate-200 md:hidden"
+            className="rounded-lg p-2 text-muted transition-colors hover:bg-hover hover:text-ink md:hidden"
             aria-label="Open tools"
           >
             <PanelLeft className="h-5 w-5" />
@@ -181,10 +181,10 @@ export default function AiToolsPage() {
               <ToolIcon name={activeTool?.icon} size={16} />
             </div>
             <div className="min-w-0">
-              <h1 className="truncate text-sm font-bold text-white">
+              <h1 className="truncate text-sm font-bold text-ink">
                 {activeTool?.name || 'AI Tools'}
               </h1>
-              <p className="hidden truncate text-[11px] text-slate-500 sm:block">
+              <p className="hidden truncate text-[11px] text-muted sm:block">
                 {activeTool?.tagline || 'Select a tool to get started'}
               </p>
             </div>
@@ -193,7 +193,7 @@ export default function AiToolsPage() {
             {hasContent && (
               <button
                 onClick={handleNew}
-                className="rounded-lg px-3 py-1.5 text-xs font-medium text-slate-400 transition-colors hover:bg-white/5 hover:text-slate-200"
+                className="rounded-lg px-3 py-1.5 text-xs font-medium text-muted transition-colors hover:bg-hover hover:text-ink"
               >
                 New session
               </button>
@@ -219,7 +219,7 @@ export default function AiToolsPage() {
           </div>
         </div>
 
-        <div className="shrink-0 border-t border-white/[0.06] p-3 sm:p-4">
+        <div className="shrink-0 border-t border-line p-3 sm:p-4">
           <ToolInput
             tool={activeTool}
             onSend={handleSend}

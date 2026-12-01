@@ -16,7 +16,7 @@ function buildPath(values, w, h, pad) {
   return { line, area };
 }
 
-export default function Sparkline({ values = [], height = 48, color = '#818cf8', className = '' }) {
+export default function Sparkline({ values = [], height = 48, color = '#326846', className = '' }) {
   const w = 160;
   const h = height;
   const pad = 4;
@@ -24,7 +24,7 @@ export default function Sparkline({ values = [], height = 48, color = '#818cf8',
   const gid = `spark-${color.replace('#', '')}`;
 
   if (values.length < 2) {
-    return <div style={{ height }} className={`rounded-lg bg-white/5 ${className}`} />;
+    return <div style={{ height }} className={`rounded-lg bg-hover ${className}`} />;
   }
 
   return (

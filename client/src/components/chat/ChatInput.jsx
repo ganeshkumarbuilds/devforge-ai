@@ -26,7 +26,7 @@ export default function ChatInput({ onSend, onStop, streaming = false, disabled 
 
   return (
     <div className="mx-auto w-full max-w-3xl">
-      <div className="rounded-2xl border border-white/10 bg-base-850 shadow-2xl shadow-black/40 focus-within:border-accent/50">
+      <div className="rounded-2xl border border-line bg-surface shadow-2xl shadow-black/40 focus-within:border-accent/50">
         <textarea
           ref={textareaRef}
           value={value}
@@ -40,12 +40,12 @@ export default function ChatInput({ onSend, onStop, streaming = false, disabled 
           rows={1}
           placeholder="Ask DevForge AI anything…"
           disabled={disabled}
-          className="max-h-[200px] w-full resize-none bg-transparent px-4 py-3.5 text-sm leading-relaxed text-slate-100 placeholder:text-slate-500 focus:outline-none disabled:opacity-60"
+          className="max-h-[200px] w-full resize-none bg-transparent px-4 py-3.5 text-sm leading-relaxed text-ink placeholder:text-muted focus:outline-none disabled:opacity-60"
         />
-        <div className="flex items-center justify-between border-t border-white/[0.06] px-3 py-2">
-          <p className="text-[11px] text-slate-500">
+        <div className="flex items-center justify-between border-t border-line px-3 py-2">
+          <p className="text-[11px] text-muted">
             {value.length >= MAX_LENGTH ? (
-              <span className="text-amber-400">Character limit reached</span>
+              <span className="text-amber-800">Character limit reached</span>
             ) : (
               <span>
                 Enter to send · Shift+Enter for a new line · {value.length}/{MAX_LENGTH}
@@ -58,7 +58,7 @@ export default function ChatInput({ onSend, onStop, streaming = false, disabled 
             className={cn(
               'flex h-9 w-9 items-center justify-center rounded-xl transition-all duration-200 active:scale-95 disabled:opacity-40 disabled:pointer-events-none',
               streaming
-                ? 'border border-white/15 bg-base-800 text-slate-200 hover:bg-rose-500/20 hover:text-rose-300'
+                ? 'border border-line bg-inset text-ink hover:bg-rose-500/20 hover:text-rose-800'
                 : 'bg-accent text-white shadow-lg shadow-accent/25 hover:bg-accent-soft'
             )}
             aria-label={streaming ? 'Stop generating' : 'Send message'}
@@ -67,7 +67,7 @@ export default function ChatInput({ onSend, onStop, streaming = false, disabled 
           </button>
         </div>
       </div>
-      <p className="mt-2 text-center text-[11px] text-slate-600">
+      <p className="mt-2 text-center text-[11px] text-muted">
         DevForge AI can make mistakes. Verify important code before using it.
       </p>
     </div>

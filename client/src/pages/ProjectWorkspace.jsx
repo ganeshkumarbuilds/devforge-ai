@@ -78,6 +78,10 @@ const REPAIR_AREA_LABEL = Object.fromEntries(REPAIR_AREAS.map((a) => [a.key, a.l
 
 export default function ProjectWorkspace() {
   const { projectId } = useParams();
+  return <ProjectView key={projectId} projectId={projectId} />;
+}
+
+function ProjectView({ projectId }) {
   const navigate = useNavigate();
   const toast = useToast();
 
@@ -112,6 +116,7 @@ export default function ProjectWorkspace() {
   const [repairRunning, setRepairRunning] = useState(false);
   const [repairs, setRepairs] = useState([]);
   const [repairsOpen, setRepairsOpen] = useState(false);
+  const wasBuildActive = useRef(false);
   const prevRepairRunning = useRef(false);
 
   const loadRepairs = useCallback(async () => {
@@ -167,9 +172,10 @@ export default function ProjectWorkspace() {
 
   usePolling(async () => {
     const data = await load();
-    if (data && data.isBuilding) {
-      loadLogs();
-    }
+    if (!data) return;
+    const active = data.isBuilding || data.validationRunning || data.repairRunning;
+    if (active || wasBuildActive.current) loadLogs();
+    wasBuildActive.current = Boolean(active);
     const wasRepairing = prevRepairRunning.current;
     const isRepairing = Boolean(data?.repairRunning);
     prevRepairRunning.current = isRepairing;
@@ -224,7 +230,7 @@ export default function ProjectWorkspace() {
       toast.success('Download started', 'Your project ZIP is on its way.');
     } catch (err) {
       if (err.details && err.details.kind === 'validation') {
-        setValidation(err.details);
+        setValidation(err.details.report);
         setValidationOpen(true);
         toast.error('Validation required', 'This project must pass build validation before it can be exported.');
       } else {
@@ -242,9 +248,10 @@ export default function ProjectWorkspace() {
     try {
       const data = await projectsApi.validate(projectId);
       setValidation(data);
-      toast.success(
-        data.ok ? 'Validation passed' : 'Validation failed',
-        data.ok ? 'Frontend builds and backend starts. The project is ready to export.' : 'See the validation report below for what still needs fixing.'
+      const notify = data.skipped ? toast.info : data.ok ? toast.success : toast.error;
+      notify(
+        data.skipped ? 'Validation skipped' : data.ok ? 'Validation passed' : 'Validation failed',
+        data.skipped ? 'Automated validation is disabled on this server.' : data.ok ? 'The generated image built and returned a successful HTTP response.' : 'See the validation report below for what still needs fixing.'
       );
     } catch (err) {
       toast.error('Validation failed', err.message);
@@ -354,12 +361,12 @@ export default function ProjectWorkspace() {
   if (error || !project) {
     return (
       <div className="flex min-h-[60vh] flex-col items-center justify-center gap-4 text-center">
-        <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-rose-500/15 text-rose-400">
+        <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-rose-500/15 text-rose-800">
           <XCircle className="h-8 w-8" />
         </div>
         <div>
-          <h2 className="text-xl font-bold text-white">Project unavailable</h2>
-          <p className="mt-1 text-sm text-slate-400">{error || 'This project could not be found.'}</p>
+          <h2 className="text-xl font-bold text-ink">Project unavailable</h2>
+          <p className="mt-1 text-sm text-muted">{error || 'This project could not be found.'}</p>
         </div>
         <Button onClick={() => navigate('/app/dashboard')} variant="secondary">
           <ArrowLeft className="h-4 w-4" /> Back to dashboard
@@ -380,7 +387,7 @@ export default function ProjectWorkspace() {
         <div className="min-w-0">
           <Link
             to="/app/dashboard"
-            className="mb-2 inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 transition-colors hover:text-slate-300"
+            className="mb-2 inline-flex items-center gap-1.5 text-xs font-medium text-muted transition-colors hover:text-muted"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
             Dashboard
@@ -398,22 +405,22 @@ export default function ProjectWorkspace() {
                   autoFocus
                   className="input-field w-72 max-w-full text-lg font-bold"
                 />
-                <button onClick={saveTitle} className="rounded-lg p-2 text-emerald-400 hover:bg-emerald-500/10" aria-label="Save title">
+                <button onClick={saveTitle} className="rounded-lg p-2 text-emerald-800 hover:bg-emerald-500/10" aria-label="Save title">
                   <Check className="h-4 w-4" />
                 </button>
-                <button onClick={() => setEditingTitle(false)} className="rounded-lg p-2 text-slate-500 hover:bg-white/5" aria-label="Cancel">
+                <button onClick={() => setEditingTitle(false)} className="rounded-lg p-2 text-muted hover:bg-hover" aria-label="Cancel">
                   <X className="h-4 w-4" />
                 </button>
               </div>
             ) : (
               <div className="group flex items-center gap-2">
-                <h1 className="truncate text-2xl font-extrabold text-white">{project.title}</h1>
+                <h1 className="truncate text-2xl font-extrabold text-ink">{project.title}</h1>
                 <button
                   onClick={() => {
                     setTitleDraft(project.title);
                     setEditingTitle(true);
                   }}
-                  className="rounded-lg p-1.5 text-slate-600 opacity-0 transition-all hover:bg-white/5 hover:text-slate-300 group-hover:opacity-100"
+                  className="rounded-lg p-1.5 text-muted opacity-0 transition-all hover:bg-hover hover:text-muted group-hover:opacity-100"
                   aria-label="Edit title"
                 >
                   <Pencil className="h-3.5 w-3.5" />
@@ -421,7 +428,7 @@ export default function ProjectWorkspace() {
               </div>
             )}
           </div>
-          <p className="mt-1 text-sm text-slate-500">
+          <p className="mt-1 text-sm text-muted">
             Created {formatDateTime(project.createdAt)} · {project.description || 'No description'}
           </p>
         </div>
@@ -462,9 +469,25 @@ export default function ProjectWorkspace() {
         </div>
       </div>
 
+      {validation?.latestRun && (
+        <section className="card-surface p-5">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="font-semibold text-ink">Latest validation run</h2>
+            <span className="text-xs text-muted">Attempt {validation.latestRun.attempt} &middot; {formatDateTime(validation.latestRun.completedAt)}</span>
+          </div>
+          <ol className="mt-3 divide-y divide-line">
+            {validation.latestRun.steps.map(step => (
+              <li key={step.id} className="flex items-baseline justify-between gap-4 py-2 text-sm">
+                <span className="text-ink">{step.name}</span>
+                <span className="text-muted">{step.status}{step.durationMs != null && ` \u00b7 ${(step.durationMs / 1000).toFixed(1)} s`}</span>
+              </li>
+            ))}
+          </ol>
+        </section>
+      )}
       {/* Action bar */}
       <div className="flex flex-wrap items-center gap-2">
-        <Button onClick={handleDownloadZip} loading={busyAction === 'zip'} disabled={!hasFiles}>
+        <Button onClick={handleDownloadZip} loading={busyAction === 'zip'} disabled={!hasFiles || ['running', 'recovering', 'validating'].includes(project.status)}>
           <Download className="h-4 w-4" />
           Download ZIP
         </Button>
@@ -520,7 +543,7 @@ export default function ProjectWorkspace() {
               <Cpu className="h-5 w-5 animate-pulse" />
             </div>
             <div className="min-w-0 flex-1">
-              <p className="text-sm font-semibold text-white">Build in progress</p>
+              <p className="text-sm font-semibold text-ink">Build in progress</p>
               <p className="truncate text-xs text-accent-soft/80">
                 {agents.length} agents engaged · streaming live — files and logs update automatically.
               </p>
@@ -537,13 +560,13 @@ export default function ProjectWorkspace() {
           animate={{ opacity: 1, y: 0 }}
           className="flex items-start gap-3 rounded-2xl border border-rose-500/30 bg-rose-500/10 p-4"
         >
-          <XCircle className="mt-0.5 h-5 w-5 shrink-0 text-rose-400" />
+          <XCircle className="mt-0.5 h-5 w-5 shrink-0 text-rose-800" />
           <div className="min-w-0 flex-1">
-            <p className="text-sm font-semibold text-rose-300">Generation failed</p>
-            <p className="mt-1 text-sm break-words text-rose-200/80">
+            <p className="text-sm font-semibold text-rose-800">Generation failed</p>
+            <p className="mt-1 text-sm break-words text-rose-800/80">
               {project.error || 'The AI pipeline could not generate this project.'}
             </p>
-            <p className="mt-1 text-xs text-rose-300/60">Open the Console tab for the full build log, then try Rebuilding.</p>
+            <p className="mt-1 text-xs text-rose-800/60">Open the Console tab for the full build log, then try Rebuilding.</p>
           </div>
           <Button variant="danger" size="sm" onClick={handleRebuild} loading={rebuilding}>
             <RefreshCw className="h-4 w-4" /> Rebuild
@@ -558,10 +581,10 @@ export default function ProjectWorkspace() {
           animate={{ opacity: 1, y: 0 }}
           className="flex items-center gap-3 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4"
         >
-          <Loader2 className="h-5 w-5 animate-spin text-amber-300" />
+          <Loader2 className="h-5 w-5 animate-spin text-amber-800" />
           <div className="min-w-0 flex-1">
-            <p className="text-sm font-semibold text-amber-200">Build validation in progress</p>
-            <p className="truncate text-xs text-amber-200/70">
+            <p className="text-sm font-semibold text-amber-800">Build validation in progress</p>
+            <p className="truncate text-xs text-amber-800/70">
               Installing dependencies, building the frontend and booting the backend. This can take a few minutes.
             </p>
           </div>
@@ -573,12 +596,12 @@ export default function ProjectWorkspace() {
         <motion.div
           initial={{ opacity: 0, y: -8 }}
           animate={{ opacity: 1, y: 0 }}
-          className="flex items-center gap-3 rounded-2xl border border-violet-500/30 bg-violet-500/10 p-4"
+          className="flex items-center gap-3 rounded-2xl border border-accent/30 bg-accent/10 p-4"
         >
-          <Wand2 className="h-5 w-5 animate-pulse text-violet-300" />
+          <Wand2 className="h-5 w-5 animate-pulse text-accent" />
           <div className="min-w-0 flex-1">
-            <p className="text-sm font-semibold text-violet-200">AI is automatically repairing this project…</p>
-            <p className="truncate text-xs text-violet-200/70">
+            <p className="text-sm font-semibold text-accent">AI is automatically repairing this project…</p>
+            <p className="truncate text-xs text-accent/70">
               Regenerating the failing components and re-running build validation. Nothing is needed from you — the project is updated as soon as validation passes.
             </p>
           </div>
@@ -592,13 +615,13 @@ export default function ProjectWorkspace() {
           animate={{ opacity: 1, y: 0 }}
           className="flex items-start gap-3 rounded-2xl border border-rose-500/30 bg-rose-500/10 p-4"
         >
-          <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-rose-400" />
+          <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-rose-800" />
           <div className="min-w-0 flex-1">
-            <p className="text-sm font-semibold text-rose-300">Project needs validation</p>
-            <p className="mt-1 text-sm break-words text-rose-200/80">
+            <p className="text-sm font-semibold text-rose-800">Project needs validation</p>
+            <p className="mt-1 text-sm break-words text-rose-800/80">
               {project.validationError || 'This project has not passed build validation and cannot be exported or previewed.'}
             </p>
-            <p className="mt-1 text-xs text-rose-300/60">
+            <p className="mt-1 text-xs text-rose-800/60">
               The self-healing pipeline repairs missing files, broken imports and failing builds automatically — run Validate &amp; Fix or Repair with AI.
             </p>
             <div className="mt-3 flex flex-wrap gap-2">
@@ -619,20 +642,20 @@ export default function ProjectWorkspace() {
       )}
 
       {/* Tabs */}
-      <div className="flex gap-1 overflow-x-auto rounded-xl border border-white/[0.06] bg-base-900/60 p-1">
+      <div className="flex gap-1 overflow-x-auto rounded-xl border border-line bg-surface/60 p-1">
         {TABS.map(({ key, label, icon: Icon }) => (
           <button
             key={key}
             onClick={() => setTab(key)}
             className={cn(
               'flex flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-lg px-4 py-2 text-sm font-medium transition-all duration-200',
-              tab === key ? 'bg-accent/15 text-white shadow-sm' : 'text-slate-400 hover:bg-white/5 hover:text-slate-200'
+              tab === key ? 'bg-accent/15 text-ink shadow-sm' : 'text-muted hover:bg-hover hover:text-ink'
             )}
           >
             <Icon className="h-4 w-4" />
             {label}
             {key === 'console' && logs.length > 0 && (
-              <span className="rounded-md bg-base-800 px-1.5 py-0.5 text-[10px] text-slate-400">{logs.length}</span>
+              <span className="rounded-md bg-inset px-1.5 py-0.5 text-[10px] text-muted">{logs.length}</span>
             )}
           </button>
         ))}
@@ -664,11 +687,11 @@ export default function ProjectWorkspace() {
           )}
 
           {tab === 'files' && (
-            <div className="grid h-[70vh] gap-0 overflow-hidden rounded-2xl border border-white/[0.06] lg:grid-cols-[280px_1fr]">
-              <div className="border-b border-white/[0.06] bg-base-900/60 p-3 lg:border-b-0 lg:border-r">
+            <div className="grid h-[70vh] gap-0 overflow-hidden rounded-2xl border border-line lg:grid-cols-[280px_1fr]">
+              <div className="border-b border-line bg-surface/60 p-3 lg:border-b-0 lg:border-r">
                 <FileExplorer fileTree={fileTree} selectedPath={selectedFileObj?.path} onSelect={setSelectedFile} fileCount={files.length} />
               </div>
-              <div className="min-w-0 overflow-hidden bg-base-900/40">
+              <div className="min-w-0 overflow-hidden bg-surface/40">
                 <FileViewer file={selectedFileObj} />
               </div>
             </div>
@@ -706,8 +729,8 @@ export default function ProjectWorkspace() {
           </>
         }
       >
-        <p className="text-sm text-slate-400">
-          Are you sure you want to delete <span className="font-semibold text-white">"{project.title}"</span>? This cannot be undone.
+        <p className="text-sm text-muted">
+          Are you sure you want to delete <span className="font-semibold text-ink">"{project.title}"</span>? This cannot be undone.
         </p>
       </Modal>
 
@@ -738,40 +761,40 @@ export default function ProjectWorkspace() {
       >
         {validation?.ok ? (
           <div className="flex flex-col items-center gap-3 py-6 text-center">
-            <ShieldCheck className="h-12 w-12 text-emerald-400" />
-            <p className="text-sm text-slate-300">
-              Frontend builds successfully and backend starts. This project is ready to export and preview.
+            <ShieldCheck className="h-12 w-12 text-emerald-800" />
+            <p className="text-sm text-muted">
+              The recorded validation run passed. The project is ready to export and preview.
             </p>
             {typeof validation.attempts === 'number' && (
-              <p className="text-xs text-slate-500">Passed on attempt {validation.attempts}.</p>
+              <p className="text-xs text-muted">Passed on attempt {validation.attempts}.</p>
             )}
           </div>
         ) : (
           <div className="space-y-4">
             {(!validation?.issues || validation.issues.length === 0) && (
-              <p className="text-sm text-slate-400">No issues reported by the validator.</p>
+              <p className="text-sm text-muted">No issues reported by the validator.</p>
             )}
             {validation?.issues?.map((issue, idx) => (
               <div key={idx} className="rounded-xl border border-rose-500/20 bg-rose-500/5 p-4">
                 <div className="flex items-center gap-2">
-                  <ShieldAlert className="h-4 w-4 text-rose-400" />
-                  <p className="text-sm font-semibold text-rose-200">{issue.title}</p>
+                  <ShieldAlert className="h-4 w-4 text-rose-800" />
+                  <p className="text-sm font-semibold text-rose-800">{issue.title}</p>
                 </div>
-                {issue.detail && <p className="mt-1.5 text-sm break-words whitespace-pre-wrap text-slate-300">{issue.detail}</p>}
+                {issue.detail && <p className="mt-1.5 text-sm break-words whitespace-pre-wrap text-muted">{issue.detail}</p>}
                 {issue.log && (
-                  <pre className="mt-2 max-h-44 overflow-auto rounded-lg bg-black/40 p-3 text-xs leading-relaxed text-slate-400">
+                  <pre className="mt-2 max-h-44 overflow-auto rounded-lg bg-inset p-3 text-xs leading-relaxed text-muted">
                     {issue.log}
                   </pre>
                 )}
                 {issue.suggestedFix && (
-                  <p className="mt-2 text-xs text-amber-300/90">Fix: {issue.suggestedFix}</p>
+                  <p className="mt-2 text-xs text-amber-800/90">Fix: {issue.suggestedFix}</p>
                 )}
               </div>
             ))}
             {validation?.logs && validation.logs.length > 0 && (
               <div>
-                <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">Build logs</p>
-                <pre className="max-h-56 overflow-auto rounded-xl bg-black/40 p-3 text-xs leading-relaxed text-slate-400">
+                <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted">Build logs</p>
+                <pre className="max-h-56 overflow-auto rounded-xl bg-inset p-3 text-xs leading-relaxed text-muted">
                   {validation.logs.join('\n')}
                 </pre>
               </div>
@@ -804,12 +827,12 @@ export default function ProjectWorkspace() {
               className={cn(
                 'rounded-xl border p-4 text-left transition-all duration-200',
                 repairArea === a.key
-                  ? 'border-violet-500/60 bg-violet-500/10 text-white'
-                  : 'border-white/10 bg-base-800/60 text-slate-300 hover:border-white/25'
+                  ? 'border-accent/60 bg-accent/10 text-ink'
+                  : 'border-line bg-inset/60 text-muted hover:border-line'
               )}
             >
               <p className="text-sm font-semibold">{a.label}</p>
-              <p className="mt-1 text-xs text-slate-500">{a.desc}</p>
+              <p className="mt-1 text-xs text-muted">{a.desc}</p>
             </button>
           ))}
         </div>
@@ -827,42 +850,42 @@ export default function ProjectWorkspace() {
         }
       >
         {repairs.length === 0 ? (
-          <p className="py-8 text-center text-sm text-slate-500">No AI repairs have been run yet.</p>
+          <p className="py-8 text-center text-sm text-muted">No AI repairs have been run yet.</p>
         ) : (
           <div className="space-y-4">
             {repairs.map((r) => {
               const ok = r.status === 'passed';
               return (
-                <div key={r.id} className="rounded-xl border border-white/10 bg-base-800/60 p-4">
+                <div key={r.id} className="rounded-xl border border-line bg-inset/60 p-4">
                   <div className="flex flex-wrap items-center gap-2">
                     <Badge tone={ok ? 'green' : r.status === 'running' ? 'amber' : 'red'}>
                       {ok ? 'Passed' : r.status === 'running' ? 'Running' : 'Failed'}
                     </Badge>
-                    <span className="text-sm font-semibold text-white">
+                    <span className="text-sm font-semibold text-ink">
                       {REPAIR_AREA_LABEL[r.area] || r.area}
                     </span>
-                    <span className="text-xs text-slate-500">· {formatDateTime(r.createdAt)}</span>
-                    {r.model && <span className="ml-auto text-xs text-slate-500">model: {r.model}</span>}
+                    <span className="text-xs text-muted">· {formatDateTime(r.createdAt)}</span>
+                    {r.model && <span className="ml-auto text-xs text-muted">model: {r.model}</span>}
                   </div>
 
                   <div className="mt-3 flex flex-wrap gap-1.5">
                     {(r.filesModified || []).length > 0 ? (
                       r.filesModified.map((f) => (
-                        <span key={f} className="rounded-md border border-white/10 bg-black/30 px-2 py-0.5 font-mono text-[11px] text-slate-400">
+                        <span key={f} className="rounded-md border border-line bg-inset px-2 py-0.5 font-mono text-[11px] text-muted">
                           {f}
                         </span>
                       ))
                     ) : (
-                      <span className="text-xs text-slate-500">No files changed</span>
+                      <span className="text-xs text-muted">No files changed</span>
                     )}
                   </div>
 
-                  <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500">
+                  <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted">
                     <span>
                       Validation: {r.validationResult ? (r.validationResult.ok ? 'passed' : 'failed') : '—'}
                       {typeof r.validationResult?.attempts === 'number' && ` (attempt ${r.validationResult.attempts})`}
                     </span>
-                    {r.error && <span className="text-rose-400">error: {r.error}</span>}
+                    {r.error && <span className="text-rose-800">error: {r.error}</span>}
                   </div>
                 </div>
               );

@@ -80,7 +80,7 @@ export default function ToolInput({
 
   return (
     <div className="mx-auto w-full max-w-3xl">
-      <div className="overflow-hidden rounded-2xl border border-white/10 bg-base-850 shadow-2xl shadow-black/40 focus-within:border-accent/50">
+      <div className="overflow-hidden rounded-2xl border border-line bg-surface shadow-2xl shadow-black/40 focus-within:border-accent/50">
         <textarea
           ref={promptRef}
           value={prompt}
@@ -94,21 +94,21 @@ export default function ToolInput({
           rows={1}
           placeholder={tool?.placeholder || 'Describe what you need…'}
           disabled={disabled}
-          className="max-h-[220px] w-full resize-none bg-transparent px-4 py-3.5 text-sm leading-relaxed text-slate-100 placeholder:text-slate-500 focus:outline-none disabled:opacity-60"
+          className="max-h-[220px] w-full resize-none bg-transparent px-4 py-3.5 text-sm leading-relaxed text-ink placeholder:text-muted focus:outline-none disabled:opacity-60"
         />
 
         {tool?.acceptsCode && (
           <>
             {codeOpen ? (
-              <div className="border-t border-white/[0.06] p-3">
+              <div className="border-t border-line p-3">
                 <div className="mb-2 flex items-center gap-2">
-                  <span className="flex h-6 w-6 items-center justify-center rounded-md bg-base-800 text-accent-soft">
+                  <span className="flex h-6 w-6 items-center justify-center rounded-md bg-inset text-accent-soft">
                     <Code2 className="h-3.5 w-3.5" />
                   </span>
                   <select
                     value={language}
                     onChange={(e) => setLanguage(e.target.value)}
-                    className="rounded-lg border border-white/10 bg-base-800 px-2 py-1 text-xs text-slate-300 focus:border-accent/50 focus:outline-none"
+                    className="rounded-lg border border-line bg-inset px-2 py-1 text-xs text-muted focus:border-accent/50 focus:outline-none"
                   >
                     {LANGUAGES.map((l) => (
                       <option key={l.value || 'none'} value={l.value}>
@@ -118,7 +118,7 @@ export default function ToolInput({
                   </select>
                   <button
                     onClick={() => setCodeOpen(false)}
-                    className="ml-auto rounded-lg p-1.5 text-slate-500 transition-colors hover:bg-white/5 hover:text-slate-200"
+                    className="ml-auto rounded-lg p-1.5 text-muted transition-colors hover:bg-hover hover:text-ink"
                     aria-label="Close code panel"
                   >
                     <X className="h-4 w-4" />
@@ -137,32 +137,32 @@ export default function ToolInput({
                     }}
                     rows={4}
                     placeholder={tool.codePlaceholder || 'Paste code here…'}
-                    className="w-full resize-none rounded-xl border border-white/10 bg-base-900 p-3 font-mono text-xs leading-relaxed text-slate-200 placeholder:text-slate-600 focus:border-accent/40 focus:outline-none"
+                    className="w-full resize-none rounded-xl border border-line bg-surface p-3 font-mono text-xs leading-relaxed text-ink placeholder:text-muted focus:border-accent/40 focus:outline-none"
                   />
                 </div>
               </div>
             ) : (
               <button
                 onClick={() => setCodeOpen(true)}
-                className="flex w-full items-center gap-2 border-t border-white/[0.06] px-4 py-2.5 text-xs font-medium text-slate-500 transition-colors hover:bg-white/5 hover:text-accent-soft"
+                className="flex w-full items-center gap-2 border-t border-line px-4 py-2.5 text-xs font-medium text-muted transition-colors hover:bg-hover hover:text-accent-soft"
               >
                 <Code2 className="h-3.5 w-3.5" />
                 Add code
-                {language && <span className="text-slate-600">· {language}</span>}
+                {language && <span className="text-muted">· {language}</span>}
               </button>
             )}
           </>
         )}
 
-        <div className="flex items-center justify-between border-t border-white/[0.06] px-3 py-2">
+        <div className="flex items-center justify-between border-t border-line px-3 py-2">
           <div className="flex items-center gap-2">
             {tool?.acceptsCode && (
-              <span className="hidden items-center gap-1 text-[11px] text-slate-600 sm:flex">
+              <span className="hidden items-center gap-1 text-[11px] text-muted sm:flex">
                 <ChevronDown className="h-3 w-3" />
                 Ctrl+Enter to send
               </span>
             )}
-            <p className="text-[11px] text-slate-600">
+            <p className="text-[11px] text-muted">
               Enter to send · Shift+Enter for new line
             </p>
           </div>
@@ -172,7 +172,7 @@ export default function ToolInput({
             className={cn(
               'flex h-9 w-9 items-center justify-center rounded-xl transition-all duration-200 active:scale-95 disabled:opacity-40 disabled:pointer-events-none',
               streaming
-                ? 'border border-white/15 bg-base-800 text-slate-200 hover:bg-rose-500/20 hover:text-rose-300'
+                ? 'border border-line bg-inset text-ink hover:bg-rose-500/20 hover:text-rose-800'
                 : 'bg-accent text-white shadow-lg shadow-accent/25 hover:bg-accent-soft'
             )}
             aria-label={streaming ? 'Stop generating' : 'Send message'}

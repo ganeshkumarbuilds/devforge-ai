@@ -51,10 +51,10 @@ export function ToastProvider({ children }) {
 
 function ToastCard({ toast, onClose }) {
   const icons = {
-    success: <CheckCircle2 className="h-5 w-5 text-emerald-400" />,
-    error: <XCircle className="h-5 w-5 text-rose-400" />,
-    warning: <AlertTriangle className="h-5 w-5 text-amber-400" />,
-    info: <Info className="h-5 w-5 text-sky-400" />,
+    success: <CheckCircle2 className="h-5 w-5 text-emerald-800" />,
+    error: <XCircle className="h-5 w-5 text-rose-800" />,
+    warning: <AlertTriangle className="h-5 w-5 text-amber-800" />,
+    info: <Info className="h-5 w-5 text-sky-800" />,
   };
   const bars = {
     success: 'bg-emerald-400',
@@ -65,19 +65,19 @@ function ToastCard({ toast, onClose }) {
 
   return (
     <div
-      className="pointer-events-auto animate-slide-up overflow-hidden rounded-xl border border-white/10 bg-base-800/95 shadow-2xl shadow-black/40 backdrop-blur"
+      className="pointer-events-auto animate-slide-up overflow-hidden rounded-xl border border-line bg-inset/95 shadow-2xl shadow-black/40 backdrop-blur"
       role="status"
     >
       <div className={cn('h-0.5 w-full', bars[toast.type])} />
       <div className="flex items-start gap-3 p-3.5">
         <div className="mt-0.5 shrink-0">{icons[toast.type]}</div>
         <div className="min-w-0 flex-1">
-          <p className="text-sm font-semibold text-slate-100">{toast.title}</p>
-          {toast.message && <p className="mt-0.5 break-words text-xs text-slate-400">{toast.message}</p>}
+          <p className="text-sm font-semibold text-ink">{toast.title}</p>
+          {toast.message && <p className="mt-0.5 break-words text-xs text-muted">{toast.message}</p>}
         </div>
         <button
           onClick={onClose}
-          className="shrink-0 rounded-md p-1 text-slate-500 transition-colors hover:bg-white/5 hover:text-slate-200"
+          className="shrink-0 rounded-md p-1 text-muted transition-colors hover:bg-hover hover:text-ink"
           aria-label="Dismiss"
         >
           <X className="h-4 w-4" />

@@ -4,12 +4,12 @@ import Sparkline from './Sparkline';
 import { cn } from '../../lib/utils';
 
 const tones = {
-  accent: { chip: 'bg-accent/15 text-accent-soft', color: '#818cf8' },
-  sky: { chip: 'bg-sky-500/15 text-sky-400', color: '#38bdf8' },
-  emerald: { chip: 'bg-emerald-500/15 text-emerald-400', color: '#34d399' },
-  violet: { chip: 'bg-violet-500/15 text-violet-400', color: '#a78bfa' },
-  amber: { chip: 'bg-amber-500/15 text-amber-400', color: '#fbbf24' },
-  rose: { chip: 'bg-rose-500/15 text-rose-400', color: '#fb7185' },
+  accent: { chip: 'bg-accent/15 text-accent-soft', color: '#326846' },
+  sky: { chip: 'bg-sky-500/15 text-sky-800', color: '#38bdf8' },
+  emerald: { chip: 'bg-emerald-500/15 text-emerald-800', color: '#34d399' },
+  violet: { chip: 'bg-accent/15 text-accent', color: '#52765b' },
+  amber: { chip: 'bg-amber-500/15 text-amber-800', color: '#fbbf24' },
+  rose: { chip: 'bg-rose-500/15 text-rose-800', color: '#fb7185' },
 };
 
 export default function StatCard({
@@ -33,7 +33,7 @@ export default function StatCard({
       transition={{ duration: 0.35, delay: index * 0.05 }}
       className={className}
     >
-      <Card className="group relative flex h-full flex-col gap-4 overflow-hidden p-5 transition-all duration-300 hover:border-white/15">
+      <Card className="group relative flex h-full flex-col gap-4 overflow-hidden p-5 transition-all duration-300 hover:border-line">
         {spark && spark.length > 1 && (
           <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 opacity-60 transition-opacity duration-300 group-hover:opacity-100">
             <Sparkline values={spark} color={t.color} height={64} />
@@ -48,8 +48,8 @@ export default function StatCard({
               className={cn(
                 'chip',
                 isUp
-                  ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-300'
-                  : 'border-rose-500/25 bg-rose-500/10 text-rose-300'
+                  ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-800'
+                  : 'border-rose-500/25 bg-rose-500/10 text-rose-800'
               )}
             >
               {isUp ? '↑' : '↓'} {delta}
@@ -61,12 +61,12 @@ export default function StatCard({
             key={value}
             initial={{ opacity: 0.4, scale: 0.96 }}
             animate={{ opacity: 1, scale: 1 }}
-            className="text-2xl font-extrabold tracking-tight text-white sm:text-3xl"
+            className="text-2xl font-extrabold tracking-tight text-ink sm:text-3xl"
           >
             {value}
           </motion.p>
-          <p className="mt-1 text-xs font-semibold uppercase tracking-wider text-slate-500">{label}</p>
-          {hint && <p className="mt-1 text-xs text-slate-500">{hint}</p>}
+          <p className="mt-1 text-xs font-semibold uppercase tracking-wider text-muted">{label}</p>
+          {hint && <p className="mt-1 text-xs text-muted">{hint}</p>}
         </div>
       </Card>
     </motion.div>
