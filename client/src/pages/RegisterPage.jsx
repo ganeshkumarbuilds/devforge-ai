@@ -39,7 +39,8 @@ export default function RegisterPage() {
       toast.success('Account created!', 'Welcome to DevForge AI.');
       navigate('/app/dashboard');
     } catch (err) {
-      toast.error('Sign up failed', err.message);
+      const field = err.details?.field || (err.status === 409 ? 'email' : 'form');
+      setErrors({ [field]: err.message });
     } finally {
       setLoading(false);
     }
@@ -71,6 +72,7 @@ export default function RegisterPage() {
           </div>
 
           <form onSubmit={handleSubmit} className="space-y-5 p-8">
+            {errors.form && <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-800">{errors.form}</p>}
             <Input
               id="name"
               label="Name"
@@ -78,7 +80,11 @@ export default function RegisterPage() {
               placeholder="Ada Lovelace"
               icon={User}
               value={name}
-              onChange={(e) => setName(e.target.value)}
+              onChange={(e) => {
+                setName(e.target.value);
+                setErrors(previous => ({ ...previous, name: undefined, form: undefined }));
+              }}
+              disabled={loading}
               error={errors.name}
               autoComplete="name"
             />
@@ -89,7 +95,11 @@ export default function RegisterPage() {
               placeholder="you@example.com"
               icon={Mail}
               value={email}
-              onChange={(e) => setEmail(e.target.value)}
+              onChange={(e) => {
+                setEmail(e.target.value);
+                setErrors(previous => ({ ...previous, email: undefined, form: undefined }));
+              }}
+              disabled={loading}
               error={errors.email}
               autoComplete="email"
             />
@@ -100,7 +110,11 @@ export default function RegisterPage() {
               placeholder="At least 8 characters"
               icon={Lock}
               value={password}
-              onChange={(e) => setPassword(e.target.value)}
+              onChange={(e) => {
+                setPassword(e.target.value);
+                setErrors(previous => ({ ...previous, password: undefined, form: undefined }));
+              }}
+              disabled={loading}
               error={errors.password}
               autoComplete="new-password"
               rightElement={

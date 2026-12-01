@@ -16,12 +16,14 @@ const Input = forwardRef(function Input({ label, error, icon: Icon, rightElement
         <input
           ref={ref}
           id={id}
+          aria-invalid={Boolean(error)}
+          aria-describedby={error && id ? `${id}-error` : undefined}
           className={cn('input-field', Icon && 'pl-9', rightElement && 'pr-10', error && 'border-rose-500/50 focus:border-rose-500 focus:ring-rose-500/20', className)}
           {...props}
         />
         {rightElement && <div className="absolute right-2 top-1/2 -translate-y-1/2">{rightElement}</div>}
       </div>
-      {error && <p className="mt-1.5 text-xs text-rose-800">{error}</p>}
+      {error && <p role="alert" id={id ? `${id}-error` : undefined} className="mt-1.5 text-xs text-rose-800">{error}</p>}
     </div>
   );
 });

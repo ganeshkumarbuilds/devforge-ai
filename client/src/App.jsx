@@ -1,4 +1,5 @@
-import { Routes, Route, Navigate } from 'react-router-dom';
+import { useEffect } from 'react';
+import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import LandingPage from './pages/LandingPage';
 import LoginPage from './pages/LoginPage';
 import RegisterPage from './pages/RegisterPage';
@@ -12,7 +13,20 @@ import NotFoundPage from './pages/NotFoundPage';
 import ProtectedRoute from './components/layout/ProtectedRoute';
 import AppShell from './components/layout/AppShell';
 
+const pageNames = {
+  '/login': 'Sign in', '/register': 'Create account', '/app/dashboard': 'Dashboard',
+  '/app/workspace': 'AI workspace', '/app/ai-tools': 'AI tools',
+  '/app/settings': 'Settings', '/app/profile': 'Profile',
+};
+
 export default function App() {
+  const { pathname } = useLocation();
+  useEffect(() => {
+    const path = pathname.replace(/\/+$/, '');
+    const page = pageNames[path] || (path.startsWith('/app/projects/') ? 'Project workspace' : 'Page not found');
+    document.title = path ? `${page} | DevForge AI` : 'DevForge AI | Agent Workspace';
+  }, [pathname]);
+
   return (
     <Routes>
       <Route path="/" element={<LandingPage />} />

@@ -67,6 +67,20 @@ class ApiContractTest(unittest.TestCase):
             "X-Session-Token": r.headers["X-Session-Token"],
         }
 
+    def test_authentication_field_errors(self):
+        self.register("existing")
+        credentials = {"email": "existing@example.test", "password": "wrong-password"}
+        for route, payload, status, field in [
+            ("register", {**credentials, "name": "Duplicate"}, 409, "email"),
+            ("login", {**credentials, "email": "missing@example.test"}, 404, "email"),
+            ("login", credentials, 401, "password"),
+        ]:
+            with self.subTest(route=route, status=status):
+                response = self.client.post("/api/auth/" + route, json=payload)
+                self.assertEqual(response.status_code, status)
+                self.assertEqual(response.json()["details"]["field"], field)
+                self.assertTrue(response.json()["error"])
+
     def test_project_lifecycle_and_ownership(self):
         from app import runner, workflow
 

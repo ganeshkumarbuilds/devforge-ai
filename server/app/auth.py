@@ -105,7 +105,13 @@ def register(data: Register, request: Request, response: Response):
             )
             return session(conn, user, request, response)
     except UniqueViolation:
-        raise HTTPException(409, "Email is already registered")
+        raise HTTPException(
+            409,
+            {
+                "error": "An account already exists with this email. Sign in to continue.",
+                "details": {"field": "email"},
+            },
+        )
 
 
 @router.post("/login")
@@ -114,10 +120,24 @@ def login(data: Login, request: Request, response: Response):
         user = conn.execute(
             'SELECT * FROM "User" WHERE email=%s', (data.email.strip().lower(),)
         ).fetchone()
-        if not user or not bcrypt.checkpw(
+        if not user:
+            raise HTTPException(
+                404,
+                {
+                    "error": "No account found with this email.",
+                    "details": {"field": "email"},
+                },
+            )
+        if not bcrypt.checkpw(
             data.password.encode()[:72], user["passwordHash"].encode()
         ):
-            raise HTTPException(401, "Invalid credentials")
+            raise HTTPException(
+                401,
+                {
+                    "error": "Incorrect password. Try again.",
+                    "details": {"field": "password"},
+                },
+            )
         return session(conn, user, request, response)
 
 

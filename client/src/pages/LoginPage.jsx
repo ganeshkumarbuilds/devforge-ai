@@ -35,7 +35,8 @@ export default function LoginPage() {
       toast.success('Welcome back!', 'Signed in successfully.');
       navigate('/app/dashboard');
     } catch (err) {
-      toast.error('Sign in failed', err.message);
+      const field = err.details?.field || 'form';
+      setErrors({ [field]: err.message });
     } finally {
       setLoading(false);
     }
@@ -67,6 +68,7 @@ export default function LoginPage() {
           </div>
 
           <form onSubmit={handleSubmit} className="space-y-5 p-8">
+            {errors.form && <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-800">{errors.form}</p>}
             <Input
               id="email"
               label="Email"
@@ -74,7 +76,11 @@ export default function LoginPage() {
               placeholder="you@example.com"
               icon={Mail}
               value={email}
-              onChange={(e) => setEmail(e.target.value)}
+              onChange={(e) => {
+                setEmail(e.target.value);
+                setErrors(previous => ({ ...previous, email: undefined, form: undefined }));
+              }}
+              disabled={loading}
               error={errors.email}
               autoComplete="email"
             />
@@ -86,7 +92,11 @@ export default function LoginPage() {
                 placeholder="••••••••"
                 icon={Lock}
                 value={password}
-                onChange={(e) => setPassword(e.target.value)}
+                onChange={(e) => {
+                setPassword(e.target.value);
+                setErrors(previous => ({ ...previous, password: undefined, form: undefined }));
+              }}
+              disabled={loading}
                 error={errors.password}
                 autoComplete="current-password"
                 rightElement={
