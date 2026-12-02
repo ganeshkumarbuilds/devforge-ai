@@ -114,6 +114,63 @@ def snapshot(conn, project, notes=None):
     )
 
 
+def parse_agent_result(raw):
+    decoder = json.JSONDecoder()
+    text = raw.strip().lstrip("\ufeff")
+    if text.startswith("```"):
+        text = text.partition("\n")[2].rsplit("```", 1)[0].strip()
+
+    try:
+        result = json.loads(text)
+    except json.JSONDecodeError:
+        start = text.find("{")
+        if start < 0:
+            raise ValueError("Agent response did not contain a JSON object")
+        try:
+            result, _ = decoder.raw_decode(text[start:])
+        except json.JSONDecodeError as exc:
+            raise ValueError("Agent response contained invalid JSON") from exc
+
+    if not isinstance(result, dict):
+        raise ValueError("Agent response must be a JSON object")
+    files = result.get("files")
+    if not isinstance(files, list):
+        raise ValueError("Agent response must include a files array")
+    for file in files:
+        if (
+            not isinstance(file, dict)
+            or not isinstance(file.get("path"), str)
+            or not isinstance(file.get("content"), str)
+        ):
+            raise ValueError("Each generated file must include a path and content")
+    return result
+
+
+def run_agent(messages, on_delta=None):
+    for attempt in range(2):
+        chunks = []
+        for delta in deltas(messages):
+            chunks.append(delta)
+            if on_delta:
+                on_delta(delta, attempt)
+        raw = "".join(chunks).strip()
+        try:
+            return parse_agent_result(raw)
+        except ValueError:
+            if attempt:
+                raise
+            messages = [
+                *messages,
+                {
+                    "role": "user",
+                    "content": "Your previous response was not a valid agent result. "
+                    'Return exactly one JSON object with a "summary" string, '
+                    'a "title" string, and a "files" array of objects containing '
+                    '"path" and "content" strings. Return no markdown or commentary.',
+                },
+            ]
+
+
 def validate(pid):
     with database() as conn:
         project = conn.execute(
@@ -239,15 +296,22 @@ def generate(pid, repair=None, retries=None):
                 {
                     "role": "system",
                     "content": task
-                    + ' Return only JSON {"summary":"...", "title":"...", "files":[{"path":"relative/path","content":"full file text"}]}. Planning roles may return an empty file list. Respect the requested technology stack.',
+                    + ' Return only JSON {"summary":"...", "title":"...", "files":[{"path":"relative/path","content":"full file text"}]}. Planning roles may return an empty file list. Respect the requested technology stack. Do not wrap the JSON in markdown.',
                 },
                 {"role": "user", "content": json.dumps(spec)},
             ]
-            chunks = []
             last = monotonic()
             size = 0
-            for delta in deltas(messages):
-                chunks.append(delta)
+            progress_attempt = 0
+            progress_chunks = []
+
+            def save_progress(delta, attempt):
+                nonlocal last, size, progress_attempt
+                if attempt != progress_attempt:
+                    progress_attempt = attempt
+                    progress_chunks.clear()
+                    size = 0
+                progress_chunks.append(delta)
                 size += len(delta)
                 if monotonic() - last >= 1:
                     with database() as conn:
@@ -255,15 +319,13 @@ def generate(pid, repair=None, retries=None):
                             'UPDATE "AgentRun" SET progress=%s,output=%s,"updatedAt"=now() WHERE id=%s',
                             (
                                 min(90, 10 + size // 180),
-                                "".join(chunks)[-2000:],
+                                "".join(progress_chunks)[-2000:],
                                 agent_id,
                             ),
                         )
                     last = monotonic()
-            raw = "".join(chunks).strip()
-            if raw.startswith("```"):
-                raw = raw.partition("\n")[2].rsplit("```", 1)[0]
-            result = json.loads(raw)
+
+            result = run_agent(messages, save_progress)
             summary = str(result.get("summary", ""))[:3000]
             with database() as conn:
                 for f in result.get("files", []):
