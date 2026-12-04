@@ -12,7 +12,6 @@ import {
 } from 'lucide-react';
 import { projectsApi } from '../../api/projects';
 import { useToast } from '../../context/ToastContext';
-import { cn } from '../../lib/utils';
 import Badge from '../ui/Badge';
 import Button from '../ui/Button';
 import Card from '../ui/Card';

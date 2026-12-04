@@ -49,6 +49,16 @@ export function AuthProvider({ children }) {
     };
   }, []);
 
+  useEffect(() => {
+    const handleUnauthorized = () => {
+      localStorage.removeItem(STORAGE_KEY);
+      stored.current = null;
+      setUser(null);
+    };
+    window.addEventListener('devforge:unauthorized', handleUnauthorized);
+    return () => window.removeEventListener('devforge:unauthorized', handleUnauthorized);
+  }, []);
+
   const persist = useCallback((data) => {
     const payload = {
       token: data.token,

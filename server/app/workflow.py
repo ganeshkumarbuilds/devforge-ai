@@ -140,29 +140,58 @@ def parse_agent_result(raw):
     return result
 
 
-def run_agent(messages, on_delta=None, model=None):
-    for attempt in range(2):
+def run_agent(messages, on_delta=None, on_retry=None, model=None):
+    max_attempts = max(2, min(4, int(os.getenv("AGENT_FORMAT_MAX_ATTEMPTS", "3"))))
+    latest_error = None
+    for attempt in range(max_attempts):
         chunks = []
-        for delta in deltas(messages, model=model):
+        for delta in deltas(messages, model=model, json_mode=attempt > 0):
             chunks.append(delta)
             if on_delta:
                 on_delta(delta, attempt)
         raw = "".join(chunks).strip()
         try:
             return parse_agent_result(raw)
-        except ValueError:
-            if attempt:
-                raise
+        except ValueError as exc:
+            latest_error = exc
+            if attempt + 1 >= max_attempts:
+                break
+            if on_retry:
+                on_retry(attempt + 1, str(exc), raw)
             messages = [
                 *messages,
                 {
                     "role": "user",
-                    "content": "Your previous response was not a valid agent result. "
-                    'Return exactly one JSON object with a "summary" string, '
-                    'a "title" string, and a "files" array of objects containing '
-                    '"path" and "content" strings. Return no markdown or commentary.',
+                    "content": "Your previous response was not a valid agent result. Return a complete "
+                    "replacement now. JSON mode is enabled. Return exactly one JSON object "
+                    'with a "summary" string, a "title" string, and a "files" array of '
+                    'objects containing "path" and "content" strings. Do not use markdown, '
+                    "comments outside JSON, or incomplete file content.",
                 },
             ]
+    raise ValueError(
+        f"Agent response could not be parsed after {max_attempts} attempts: {latest_error}"
+    )
+
+
+def context_files(files, role):
+    """Keep agent prompts below a reliable model context size."""
+    prefixes = {
+        "database-engineer": ("database/", "db/", "prisma/", "schema"),
+        "backend-engineer": ("database/", "db/", "prisma/", "server/", "backend/", "api/"),
+        "frontend-engineer": ("server/", "backend/", "api/", "client/", "frontend/"),
+        "qa-engineer": (),
+        "documentation-engineer": (),
+        "deployment-engineer": (),
+    }
+    wanted = prefixes.get(role, ())
+    ordered = sorted(files.items(), key=lambda item: item[0])
+    if wanted:
+        relevant = [item for item in ordered if item[0].lower().startswith(wanted)]
+        remaining = [item for item in ordered if item not in relevant]
+        ordered = relevant + remaining
+    limit = 18 if role == "qa-engineer" else 12
+    return {path: content[:2800] for path, content in ordered[:limit]}
 
 
 def validate(pid):
@@ -299,7 +328,7 @@ def generate(pid, repair=None, retries=None, model=None, blueprint=None):
                 "priorDecisions": summaries,
                 "validationError": project.get("validationError"),
                 "existingPaths": list(files),
-                "source": {k: v[:6000] for k, v in list(files.items())[:24]},
+                "source": context_files(files, role),
             }
             if blueprint and isinstance(blueprint, dict):
                 spec["blueprint"] = blueprint
@@ -322,6 +351,11 @@ def generate(pid, repair=None, retries=None, model=None, blueprint=None):
                     progress_attempt = attempt
                     progress_chunks.clear()
                     size = 0
+                    with database() as conn:
+                        conn.execute(
+                            'UPDATE "AgentRun" SET status=\'running\',"updatedAt"=now() WHERE id=%s',
+                            (agent_id,),
+                        )
                 progress_chunks.append(delta)
                 size += len(delta)
                 if monotonic() - last >= 1:
@@ -336,7 +370,19 @@ def generate(pid, repair=None, retries=None, model=None, blueprint=None):
                         )
                     last = monotonic()
 
-            result = run_agent(messages, save_progress, model=role_model)
+            def save_format_retry(attempt, error, raw):
+                detail = (
+                    f"Response format recovery {attempt + 1}: {error}. "
+                    "Requesting structured JSON again."
+                )
+                with database() as conn:
+                    conn.execute(
+                        'UPDATE "AgentRun" SET status=\'queued\',progress=%s,output=%s,"updatedAt"=now() WHERE id=%s',
+                        (min(95, 20 + attempt * 25), detail, agent_id),
+                    )
+                    log(conn, pid, detail, role, "warn", agent_id)
+
+            result = run_agent(messages, save_progress, save_format_retry, model=role_model)
             summary = str(result.get("summary", ""))[:3000]
             with database() as conn:
                 for f in result.get("files", []):

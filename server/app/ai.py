@@ -133,7 +133,7 @@ def parse_json_payload(raw):
             raise ValueError("Model response contained invalid JSON") from exc
 
 
-def deltas(messages, model=None):
+def deltas(messages, model=None, json_mode=False):
     if not status()["configured"]:
         raise RuntimeError("OpenRouter is not configured")
     headers = {"Authorization": "Bearer " + os.environ["OPENROUTER_API_KEY"]}
@@ -143,6 +143,8 @@ def deltas(messages, model=None):
         "stream": True,
         "max_tokens": int(os.getenv("AGENT_MAX_TOKENS", "16384")),
     }
+    if json_mode:
+        payload["response_format"] = {"type": "json_object"}
     with slots, httpx.Client(timeout=httpx.Timeout(180, connect=15)) as client:
         for attempt in range(4):
             with client.stream(

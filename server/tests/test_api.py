@@ -81,13 +81,44 @@ class ApiContractTest(unittest.TestCase):
                 self.assertEqual(response.json()["details"]["field"], field)
                 self.assertTrue(response.json()["error"])
 
+    def test_agent_format_recovery_and_context_budget(self):
+        from app import workflow
+
+        responses = iter(
+            [
+                ["I cannot format that response."],
+                [
+                    '{"title":"Recovered","summary":"Valid JSON",'
+                    '"files":[{"path":"client/App.jsx","content":"export default null"}]}'
+                ],
+            ]
+        )
+        retries = []
+
+        def model(messages, model=None, json_mode=False):
+            self.assertEqual(json_mode, len(retries) > 0)
+            yield from next(responses)
+
+        with patch.object(workflow, "deltas", model):
+            result = workflow.run_agent(
+                [{"role": "user", "content": "Generate source"}],
+                on_retry=lambda attempt, error, raw: retries.append((attempt, error)),
+            )
+        self.assertEqual(result["title"], "Recovered")
+        self.assertEqual(len(retries), 1)
+
+        source = {f"client/src/component-{index}.jsx": "x" * 5000 for index in range(40)}
+        compact = workflow.context_files(source, "frontend-engineer")
+        self.assertLessEqual(len(compact), 12)
+        self.assertLessEqual(sum(map(len, compact.values())), 12 * 2800)
+
     def test_project_lifecycle_and_ownership(self):
         from app import runner, workflow
 
         owner = self.register("owner")
         other = self.register("other")
 
-        def model(messages):
+        def model(messages, **_kwargs):
             yield json.dumps(
                 {
                     "title": "Fixture",

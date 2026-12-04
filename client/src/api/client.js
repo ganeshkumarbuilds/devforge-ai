@@ -25,6 +25,11 @@ export function clearTokens() {
   sessionToken = null;
 }
 
+function notifyUnauthorized() {
+  clearTokens();
+  window.dispatchEvent(new CustomEvent('devforge:unauthorized'));
+}
+
 class ApiError extends Error {
   constructor(status, message, details = null) {
     super(message);
@@ -60,9 +65,7 @@ export async function apiFetch(path, { method = 'GET', body, headers = {}, timeo
     const session = res.headers.get('x-session-token');
     if (session) sessionToken = session;
 
-    if (res.status === 401) {
-      clearTokens();
-    }
+    if (res.status === 401) notifyUnauthorized();
 
     const text = await res.text();
     let data = null;
@@ -116,7 +119,7 @@ export async function apiBlob(path, { method = 'GET', timeout = 60000 } = {}) {
     const session = res.headers.get('x-session-token');
     if (session) sessionToken = session;
 
-    if (res.status === 401) clearTokens();
+    if (res.status === 401) notifyUnauthorized();
 
     if (!res.ok) {
       let message = `Request failed (${res.status})`;
@@ -182,7 +185,7 @@ export async function apiStream(path, { method = 'POST', body, onEvent, signal, 
     const session = res.headers.get('x-session-token');
     if (session) sessionToken = session;
 
-    if (res.status === 401) clearTokens();
+    if (res.status === 401) notifyUnauthorized();
 
     if (!res.ok) {
       let message = `Request failed (${res.status})`;
