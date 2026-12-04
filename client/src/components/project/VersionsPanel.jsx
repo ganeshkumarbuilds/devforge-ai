@@ -95,11 +95,16 @@ export default function VersionsPanel({ projectId, onRestored }) {
       setDiff(null);
       return;
     }
-    if (compare) {
-      setCompare(compare);
-    } else {
-      setCompare(version.id);
+    if (!selected) {
+      openDetail(version);
+      toast.info('Base version selected', `Pick a second version to compare against ${version.version}.`);
+      return;
     }
+    if (selected.id === version.id) {
+      toast.info('Select another version', 'Pick a different version to compare against the open one.');
+      return;
+    }
+    setCompare(version.id);
     setDiff(null);
   };
 

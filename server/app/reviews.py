@@ -14,46 +14,57 @@ from fastapi import (
 )
 from psycopg.types.json import Jsonb
 
-from .ai import deltas
+from . import workflow
+from .ai import deltas, parse_json_payload, status, user_default_model
 from .artifacts import attachment, pdf
 from .auth import user_id
-from .db import database, insert, now
+from .db import database, insert, now, owned
 
 router = APIRouter(prefix="/api/reviews")
 LIMIT = 5 * 1024 * 1024
 
 
-def analyze(rid, files):
+def analyze(rid, files, model=None):
     try:
         result = "".join(
             deltas(
                 [
                     {
                         "role": "system",
-                        "content": "Perform a defensive source review. Return only JSON with summary, scores and findings. Recommend fixes for correctness, security and maintainability.",
+                        "content": (
+                            "Perform a thorough defensive security, correctness, performance, and maintainability source review. "
+                            "Return ONLY one valid JSON object (no markdown fences) with keys: "
+                            '"summary" (concise executive summary string), '
+                            '"scores" ({"overall": int, "security": int, "correctness": int, "maintainability": int, "performance": int} each 0-100), '
+                            '"findings" (array of {"severity": "critical"|"high"|"medium"|"low"|"info", "category": str, "title": str, "file": str, "line": int|null, "description": str, "recommendation": str, "fixedSnippet": str|null}).'
+                        ),
                     },
                     {"role": "user", "content": json.dumps(files)[:120000]},
-                ]
+                ],
+                model=model,
             )
         ).strip()
-        if result.startswith("```"):
-            result = result.partition("\n")[2].rsplit("```", 1)[0]
-        data = json.loads(result)
+        data = parse_json_payload(result)
         with database() as conn:
             conn.execute(
                 'UPDATE "CodeReview" SET status=\'completed\',summary=%s,scores=%s,results=%s,"updatedAt"=now() WHERE id=%s',
                 (
-                    str(data["summary"]),
+                    str(data.get("summary") or "Review completed"),
                     Jsonb(data.get("scores", {})),
                     Jsonb(data.get("findings", [])),
                     rid,
                 ),
             )
-    except Exception:
+    except Exception as exc:
+        err_msg = (
+            str(exc)[:300]
+            if isinstance(exc, (RuntimeError, ValueError))
+            else "Could not complete review"
+        )
         with database() as conn:
             conn.execute(
-                "UPDATE \"CodeReview\" SET status='failed',error='Could not complete review',\"updatedAt\"=now() WHERE id=%s",
-                (rid,),
+                'UPDATE "CodeReview" SET status=\'failed\',error=%s,"updatedAt"=now() WHERE id=%s',
+                (err_msg, rid),
             )
 
 
@@ -109,6 +120,7 @@ def upload(
         }
         for f in entries
     ]
+    chosen_model = user_default_model(uid)
     with database() as conn:
         row = insert(
             conn,
@@ -119,7 +131,39 @@ def upload(
             files=Jsonb(metadata),
             updatedAt=now(),
         )
-    tasks.add_task(analyze, row["id"], entries)
+    tasks.add_task(analyze, row["id"], entries, chosen_model)
+    return {"review": {**row, "fileCount": len(entries)}}
+
+
+@router.post("/project/{pid}", status_code=202)
+def audit_project(pid: str, tasks: BackgroundTasks, uid=Depends(user_id)):
+    if not status()["configured"]:
+        raise HTTPException(503, "OpenRouter is not configured")
+    with database() as conn:
+        p = owned(conn, pid, uid)
+        files = workflow.source(conn, pid)
+        if not files:
+            raise HTTPException(409, "Project has no files to audit yet")
+        entries = [{"path": f["path"], "content": f["content"]} for f in files[:200]]
+        metadata = [
+            {
+                "path": f["path"],
+                "language": f["language"] or PurePosixPath(f["path"]).suffix.lstrip("."),
+                "size": len(f["content"]),
+            }
+            for f in entries
+        ]
+        chosen_model = user_default_model(uid)
+        row = insert(
+            conn,
+            "CodeReview",
+            userId=uid,
+            name=f"{p['title']} — Security & Quality Audit"[:120],
+            status="processing",
+            files=Jsonb(metadata),
+            updatedAt=now(),
+        )
+    tasks.add_task(analyze, row["id"], entries, chosen_model)
     return {"review": {**row, "fileCount": len(entries)}}
 
 
@@ -148,14 +192,26 @@ def review(rid: str, uid=Depends(user_id)):
 @router.get("/{rid}/export/pdf")
 def export(rid: str, uid=Depends(user_id)):
     row = review(rid, uid)["review"]
+    lines = [row["name"], "=" * min(60, len(row["name"]))]
+    if row.get("summary"):
+        lines.extend(["", "Summary", row["summary"]])
+    if isinstance(row.get("scores"), dict) and row["scores"]:
+        lines.extend(["", "Scores"])
+        for k, v in row["scores"].items():
+            lines.append(f"- {k.title()}: {v}/100")
+    findings = row.get("results") or []
+    if findings:
+        lines.extend(["", f"Findings ({len(findings)})"])
+        for idx, item in enumerate(findings, 1):
+            sev = str(item.get("severity") or "info").upper()
+            loc = f" ({item['file']}{':' + str(item['line']) if item.get('line') else ''})" if item.get("file") else ""
+            lines.append(f"{idx}. [{sev}] {item.get('title') or 'Finding'}{loc}")
+            if item.get("description"):
+                lines.append(f"   {item['description']}")
+            if item.get("recommendation"):
+                lines.append(f"   Fix: {item['recommendation']}")
     return attachment(
-        pdf(
-            row["name"]
-            + "\n"
-            + (row["summary"] or "")
-            + "\n"
-            + json.dumps(row["results"], indent=2)
-        ),
+        pdf("\n".join(lines)),
         "code-review.pdf",
         "application/pdf",
     )

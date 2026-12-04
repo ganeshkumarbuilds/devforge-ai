@@ -63,7 +63,7 @@ export default function ToolInput({
   }, [code]);
 
   const hasCode = code.trim().length > 0;
-  const canSend = prompt.trim().length > 0 && !streaming && !disabled;
+  const canSend = (prompt.trim().length > 0 || hasCode) && !streaming && !disabled;
 
   const submit = () => {
     if (!canSend) return;

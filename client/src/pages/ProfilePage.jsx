@@ -51,10 +51,16 @@ export default function ProfilePage() {
     }
   };
 
-  const revokeSession = async (_sessionId) => {
-    // Server exposes logout via x-session-token; for other sessions we keep this
-    // simple and just refresh the list after revoking via the current session.
-    toast.info('Session management', 'Revoking other sessions requires signing out on that device.');
+  const revokeSession = async (sessionId) => {
+    try {
+      const data = await authApi.revokeSession(sessionId);
+      setSessions((prev) =>
+        prev.map((s) => (s.id === sessionId ? { ...s, revokedAt: data.session?.revokedAt || new Date().toISOString() } : s))
+      );
+      toast.success('Session revoked', 'That device will need to sign in again.');
+    } catch (err) {
+      toast.error('Could not revoke session', err.message);
+    }
   };
 
   const deviceIcon = (ua) => {

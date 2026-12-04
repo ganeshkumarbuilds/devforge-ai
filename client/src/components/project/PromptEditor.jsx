@@ -1,8 +1,22 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Wand2, X, Layers, Code2, Database, LayoutTemplate } from 'lucide-react';
+import {
+  Wand2,
+  X,
+  Layers,
+  Code2,
+  Database,
+  LayoutTemplate,
+  Sparkles,
+  Cpu,
+  Check,
+  Globe,
+} from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { useToast } from '../../context/ToastContext';
+import { aiApi } from '../../api/projects';
 import Button from '../ui/Button';
+import Badge from '../ui/Badge';
 import { cn } from '../../lib/utils';
 
 const STACK_PRESETS = [
@@ -16,16 +30,71 @@ const STACK_PRESETS = [
 export default function PromptEditor({ onSubmit, loading, disabled, compact = false }) {
   const [prompt, setPrompt] = useState('');
   const { user } = useAuth();
+  const toast = useToast();
   const savedStack = user?.settings?.defaultStack || '';
   const [stack, setStack] = useState(STACK_PRESETS.some(preset => preset.value === savedStack) ? savedStack : 'custom');
 
   const [customStack, setCustomStack] = useState(savedStack);
+  const [models, setModels] = useState([]);
+  const [selectedModel, setSelectedModel] = useState(user?.settings?.defaultModel || '');
+  const [enhancing, setEnhancing] = useState(false);
+  const [blueprint, setBlueprint] = useState(null);
+
+  useEffect(() => {
+    if (compact) return;
+    aiApi
+      .models()
+      .then((data) => {
+        setModels(data.models || []);
+        setSelectedModel((prev) => prev || user?.settings?.defaultModel || data.defaultModel || '');
+      })
+      .catch(() => {});
+  }, [compact, user?.settings?.defaultModel]);
+
   const requestedStack = stack === 'custom' ? customStack.trim() : stack;
   const ready = prompt.trim().length >= 10 && (stack !== 'custom' || Boolean(requestedStack));
 
   const handleSubmit = () => {
     if (!ready || loading || disabled) return;
-    onSubmit({ prompt: prompt.trim(), stack: requestedStack });
+    onSubmit({
+      prompt: prompt.trim(),
+      stack: requestedStack,
+      model: selectedModel || undefined,
+      blueprint: blueprint || undefined,
+    });
+  };
+
+  const handleEnhance = async () => {
+    if (enhancing || disabled || prompt.trim().length < 5) return;
+    setEnhancing(true);
+    try {
+      const res = await aiApi.enhancePrompt({
+        prompt: prompt.trim(),
+        stack: requestedStack || 'Auto',
+        model: selectedModel || undefined,
+      });
+      setBlueprint(res.blueprint);
+      toast.success('Engineering blueprint ready', 'Review entities and routes before generating.');
+    } catch (err) {
+      toast.error('Blueprint generation failed', err.message);
+    } finally {
+      setEnhancing(false);
+    }
+  };
+
+  const applyBlueprintPrompt = () => {
+    if (!blueprint?.enhancedPrompt) return;
+    setPrompt(blueprint.enhancedPrompt);
+    if (blueprint.recommendedStack && !requestedStack) {
+      const preset = STACK_PRESETS.find((p) => p.value === blueprint.recommendedStack);
+      if (preset) {
+        setStack(preset.value);
+      } else {
+        setStack('custom');
+        setCustomStack(blueprint.recommendedStack);
+      }
+    }
+    toast.success('Blueprint applied to prompt');
   };
 
   const examples = compact
@@ -97,17 +166,133 @@ export default function PromptEditor({ onSubmit, loading, disabled, compact = fa
           ))}
         </div>
 
-        <Button
-          onClick={handleSubmit}
-          loading={loading}
-          disabled={disabled || !ready}
-          size="lg"
-          className="sm:self-auto"
-        >
-          <Wand2 className="h-4 w-4" />
-          Generate project
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          {!compact && models.length > 0 && (
+            <label className="flex items-center gap-1.5 rounded-xl border border-line bg-inset/70 px-2.5 py-1.5 text-xs text-muted">
+              <Cpu className="h-3.5 w-3.5 text-accent-soft" />
+              <select
+                aria-label="AI model"
+                value={selectedModel}
+                onChange={(e) => setSelectedModel(e.target.value)}
+                className="max-w-[170px] bg-transparent font-medium text-ink focus:outline-none"
+              >
+                {selectedModel && !models.some((m) => m.id === selectedModel) && (
+                  <option value={selectedModel}>{selectedModel}</option>
+                )}
+                {models.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+
+          {!compact && (
+            <Button
+              type="button"
+              variant="secondary"
+              size="lg"
+              onClick={handleEnhance}
+              loading={enhancing}
+              disabled={disabled || prompt.trim().length < 5}
+            >
+              <Sparkles className="h-4 w-4" />
+              Enhance Blueprint
+            </Button>
+          )}
+
+          <Button
+            onClick={handleSubmit}
+            loading={loading}
+            disabled={disabled || !ready}
+            size="lg"
+            className="sm:self-auto"
+          >
+            <Wand2 className="h-4 w-4" />
+            Generate project
+          </Button>
+        </div>
       </div>
+
+      {blueprint && (
+        <motion.div
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="mt-4 space-y-3 rounded-2xl border border-accent/30 bg-inset/70 p-4"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Sparkles className="h-4 w-4 text-accent-soft" />
+              <span className="text-sm font-bold text-ink">{blueprint.title || 'Architecture Blueprint'}</span>
+              {blueprint.recommendedStack && <Badge tone="violet">{blueprint.recommendedStack}</Badge>}
+            </div>
+            <div className="flex items-center gap-2">
+              <Button type="button" size="sm" variant="secondary" onClick={applyBlueprintPrompt}>
+                <Check className="h-3.5 w-3.5" /> Use enhanced prompt
+              </Button>
+              <button
+                type="button"
+                onClick={() => setBlueprint(null)}
+                aria-label="Dismiss blueprint"
+                className="rounded-lg p-1 text-muted hover:bg-hover hover:text-ink"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+
+          <p className="text-xs leading-relaxed text-muted">{blueprint.enhancedPrompt}</p>
+
+          {blueprint.architecture && (
+            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+              {Object.entries(blueprint.architecture).map(([layer, desc]) => (
+                <div key={layer} className="rounded-xl border border-line bg-surface p-2.5">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-muted">{layer}</p>
+                  <p className="mt-0.5 text-xs text-ink">{desc}</p>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="grid gap-3 md:grid-cols-2">
+            {blueprint.entities?.length > 0 && (
+              <div className="rounded-xl border border-line bg-surface p-3">
+                <p className="mb-1.5 flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-muted">
+                  <Database className="h-3.5 w-3.5 text-accent-soft" /> Data Entities
+                </p>
+                <div className="space-y-1.5">
+                  {blueprint.entities.slice(0, 5).map((ent, i) => (
+                    <div key={i} className="text-xs">
+                      <span className="font-semibold text-ink">{ent.name}:</span>{' '}
+                      <span className="font-mono text-[11px] text-muted">
+                        {(ent.fields || []).join(', ')}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {blueprint.apiEndpoints?.length > 0 && (
+              <div className="rounded-xl border border-line bg-surface p-3">
+                <p className="mb-1.5 flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-muted">
+                  <Globe className="h-3.5 w-3.5 text-accent-soft" /> Planned API Routes
+                </p>
+                <div className="space-y-1">
+                  {blueprint.apiEndpoints.slice(0, 6).map((ep, i) => (
+                    <div key={i} className="flex items-center gap-2 text-xs">
+                      <Badge tone="blue">{ep.method}</Badge>
+                      <code className="font-mono text-[11px] text-ink">{ep.path}</code>
+                      <span className="truncate text-[11px] text-muted">{ep.purpose}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        </motion.div>
+      )}
 
       {stack === 'custom' && (
         <label className="mt-4 block text-sm font-medium text-ink">

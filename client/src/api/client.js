@@ -38,7 +38,8 @@ export async function apiFetch(path, { method = 'GET', body, headers = {}, timeo
   const timer = setTimeout(() => controller.abort(), timeout);
 
   const finalHeaders = { ...headers };
-  if (body && typeof body !== 'string') {
+  const isFormData = typeof FormData !== 'undefined' && body instanceof FormData;
+  if (body && typeof body !== 'string' && !isFormData) {
     finalHeaders['Content-Type'] = 'application/json';
   }
   if (accessToken) {
@@ -52,7 +53,7 @@ export async function apiFetch(path, { method = 'GET', body, headers = {}, timeo
     const res = await fetch(`${BASE_URL}${path}`, {
       method,
       headers: finalHeaders,
-      body: body && typeof body !== 'string' ? JSON.stringify(body) : body,
+      body: body && typeof body !== 'string' && !isFormData ? JSON.stringify(body) : body,
       signal: controller.signal,
     });
 
@@ -112,6 +113,9 @@ export async function apiBlob(path, { method = 'GET', timeout = 60000 } = {}) {
       signal: controller.signal,
     });
 
+    const session = res.headers.get('x-session-token');
+    if (session) sessionToken = session;
+
     if (res.status === 401) clearTokens();
 
     if (!res.ok) {
@@ -125,6 +129,7 @@ export async function apiBlob(path, { method = 'GET', timeout = 60000 } = {}) {
       throw new ApiError(res.status, message, details);
     }
 
+    const blob = await res.blob();
     const expectedHash = res.headers.get('x-archive-sha256');
     if (expectedHash && globalThis.crypto?.subtle) {
       const digest = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
@@ -136,7 +141,7 @@ export async function apiBlob(path, { method = 'GET', timeout = 60000 } = {}) {
     const match = disposition.match(/filename="?([^"]+)"?/);
     const filename = match ? match[1] : 'download';
 
-    return { blob: await res.blob(), filename };
+    return { blob, filename };
   } catch (err) {
     if (err instanceof ApiError) throw err;
     if (err.name === 'AbortError') throw new ApiError(408, 'Request timed out');

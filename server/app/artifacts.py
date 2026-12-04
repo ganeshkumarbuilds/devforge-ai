@@ -66,7 +66,8 @@ def pdf(text):
     output = io.BytesIO()
     page = Canvas(output)
     y = 790
-    for line in text.splitlines():
+    safe_text = (text or "").encode("latin-1", "replace").decode("latin-1")
+    for line in safe_text.splitlines():
         for part in textwrap.wrap(line, 90) or [""]:
             if y < 50:
                 page.showPage()
@@ -151,10 +152,12 @@ def deploy_files(files):
             ".dockerignore",
             ".env.example",
             "render.yaml",
+            "nixpacks.toml",
             "vercel.json",
             "netlify.toml",
+            "deployment.md",
         )
-        or f["path"].startswith(".github/workflows/")
+        or f["path"].startswith((".github/workflows/", "nginx/", "scripts/"))
     ]
 
 
@@ -283,7 +286,9 @@ def migration(pid: str, vid: str, uid=Depends(user_id)):
                 {"role": "user", "content": json.dumps(schemas)[:80000]},
             ]
         )
-    )
+    ).strip()
+    if sql.startswith("```"):
+        sql = sql.partition("\n")[2].rsplit("```", 1)[0].strip()
     return {
         "filename": v["version"] + "_migration.sql",
         "sql": sql,

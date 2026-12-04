@@ -1,12 +1,13 @@
 from collections import Counter
 from datetime import timedelta
+from pathlib import PurePosixPath
 from time import sleep
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from . import ai, workflow
+from . import ai, analyzer, workflow
 from .auth import user_id
 from .db import database, insert, now, owned
 
@@ -26,6 +27,8 @@ SUMMARY = 'SELECT p.*, (SELECT count(*) FROM "ProjectFile" WHERE "projectId"=p.i
 class BuildRequest(BaseModel):
     prompt: str = Field(min_length=10, max_length=8000)
     stack: str = Field(default="Auto", max_length=100)
+    model: str = Field(default="", max_length=120)
+    blueprint: dict | None = None
 
 
 def idle(project):
@@ -138,7 +141,14 @@ def create(data: BuildRequest, tasks: BackgroundTasks, uid=Depends(user_id)):
             status="running",
             updatedAt=now(),
         )
-    tasks.add_task(workflow.generate, p["id"])
+    tasks.add_task(
+        workflow.generate,
+        p["id"],
+        None,
+        None,
+        data.model.strip() or None,
+        data.blueprint,
+    )
     return {"project": p}
 
 
@@ -185,16 +195,19 @@ def project(pid: str, uid=Depends(user_id)):
         node = tree
         parts = f["path"].split("/")
         for part in parts[:-1]:
-            node = node.setdefault(
-                part, {"name": part, "type": "folder", "children": {}}
-            )["children"]
+            existing = node.get(part)
+            if not existing or "children" not in existing:
+                existing = {"name": part, "type": "folder", "children": {}}
+                node[part] = existing
+            node = existing["children"]
         node[parts[-1]] = {**f, "type": "file", "name": parts[-1]}
 
     def flatten(node):
-        return [
+        items = [
             {**v, "children": flatten(v["children"])} if "children" in v else v
             for v in node.values()
         ]
+        return sorted(items, key=lambda item: (item["type"] != "folder", item["name"].lower()))
 
     return {
         "project": p,
@@ -283,6 +296,7 @@ def repair(pid: str, data: dict, tasks: BackgroundTasks, uid=Depends(user_id)):
     area = data.get("area", "all")
     if area not in ("all", "frontend", "backend", "database", "docs", "deployment"):
         raise HTTPException(400, "Unknown repair area")
+    chosen_model = ai.user_default_model(uid, data.get("model"))
     with database() as conn:
         idle(owned(conn, pid, uid, True))
         conn.execute(
@@ -295,11 +309,129 @@ def repair(pid: str, data: dict, tasks: BackgroundTasks, uid=Depends(user_id)):
             projectId=pid,
             area=area,
             status="running",
-            model=ai.status()["model"],
+            model=chosen_model,
             updatedAt=now(),
         )
-    tasks.add_task(workflow.generate, pid, row)
+    tasks.add_task(workflow.generate, pid, row, None, chosen_model)
     return {"ok": True, "repair": row}
+
+
+@router.post("/{pid}/iterate", status_code=202)
+def iterate(pid: str, data: dict, tasks: BackgroundTasks, uid=Depends(user_id)):
+    prompt = str(data.get("prompt", "")).strip()
+    if len(prompt) < 5 or len(prompt) > 4000:
+        raise HTTPException(400, "Change request must contain 5 to 4000 characters")
+    area = str(data.get("area", "all"))
+    if area not in ("all", "frontend", "backend", "database", "docs", "deployment"):
+        raise HTTPException(400, "Unknown target area")
+    if not ai.status()["configured"]:
+        raise HTTPException(503, "OpenRouter is not configured")
+    chosen_model = ai.user_default_model(uid, data.get("model"))
+    with database() as conn:
+        idle(owned(conn, pid, uid, True))
+        conn.execute(
+            "UPDATE \"Project\" SET status='running',error=NULL,\"updatedAt\"=now() WHERE id=%s",
+            (pid,),
+        )
+    tasks.add_task(workflow.iterate_project, pid, prompt, area, chosen_model)
+    return {"ok": True, "projectId": pid, "model": chosen_model}
+
+
+@router.put("/{pid}/files")
+def upsert_file(pid: str, data: dict, uid=Depends(user_id)):
+    raw_path = str(data.get("path", "")).strip()
+    content = data.get("content")
+    if not raw_path or not isinstance(content, str):
+        raise HTTPException(400, "File path and string content are required")
+    if len(content.encode("utf8")) > 500_000:
+        raise HTTPException(413, "File exceeds 500 KB limit")
+    try:
+        safe_path = workflow.normalize_ai_path(raw_path)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    with database() as conn:
+        idle(owned(conn, pid, uid, True))
+        workflow.save_file(conn, pid, safe_path, content)
+        conn.execute(
+            'UPDATE "Project" SET validated=false,"validationStatus"=\'none\',"updatedAt"=now() WHERE id=%s',
+            (pid,),
+        )
+        workflow.log(conn, pid, f"Saved file {safe_path}", "editor", "info")
+    return {
+        "ok": True,
+        "file": {
+            "path": safe_path,
+            "content": content,
+            "language": PurePosixPath(safe_path).suffix.lstrip("."),
+        },
+    }
+
+
+@router.delete("/{pid}/files")
+def delete_file(pid: str, path: str = Query(..., min_length=1), uid=Depends(user_id)):
+    try:
+        safe_path = workflow.normalize_ai_path(path.strip())
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    with database() as conn:
+        idle(owned(conn, pid, uid, True))
+        res = conn.execute(
+            'DELETE FROM "ProjectFile" WHERE "projectId"=%s AND path=%s',
+            (pid, safe_path),
+        )
+        if not res.rowcount:
+            raise HTTPException(404, "File not found")
+        conn.execute(
+            'UPDATE "Project" SET validated=false,"validationStatus"=\'none\',"updatedAt"=now() WHERE id=%s',
+            (pid,),
+        )
+        workflow.log(conn, pid, f"Deleted file {safe_path}", "editor", "warn")
+    return {"ok": True, "path": safe_path}
+
+
+@router.post("/{pid}/files/ai-assist")
+def file_ai_assist(pid: str, data: dict, uid=Depends(user_id)):
+    raw_path = str(data.get("path", "")).strip()
+    content = data.get("content")
+    if not raw_path or not isinstance(content, str):
+        raise HTTPException(400, "File path and content are required")
+    action = str(data.get("action", "custom")).strip()
+    if action not in ("refactor", "fix", "tests", "document", "custom"):
+        raise HTTPException(400, "Unsupported AI assist action")
+    instruction = str(data.get("instruction", "")).strip()[:2000]
+    if action == "custom" and not instruction:
+        raise HTTPException(400, "Instruction is required for custom edits")
+    if not ai.status()["configured"]:
+        raise HTTPException(503, "OpenRouter is not configured")
+    with database() as conn:
+        p = conn.execute(
+            'SELECT p.*, u.settings FROM "Project" p JOIN "User" u ON u.id=p."ownerId" WHERE p.id=%s AND p."ownerId"=%s',
+            (pid, uid),
+        ).fetchone()
+        if not p:
+            raise HTTPException(404, "Project not found")
+        files = workflow.source(conn, pid)
+    try:
+        proposal = workflow.ai_assist_file(
+            p,
+            files,
+            raw_path,
+            content,
+            instruction,
+            action=action,
+            model=data.get("model"),
+        )
+    except (RuntimeError, ValueError) as exc:
+        raise HTTPException(502, str(exc))
+    return proposal
+
+
+@router.get("/{pid}/architecture")
+def architecture(pid: str, uid=Depends(user_id)):
+    with database() as conn:
+        owned(conn, pid, uid)
+        files = workflow.source(conn, pid)
+    return analyzer.analyze_architecture(files)
 
 
 @router.get("/{pid}/repairs")
@@ -319,8 +451,8 @@ def logs(pid: str, after: str = "", uid=Depends(user_id)):
     with database() as conn:
         owned(conn, pid, uid)
         rows = conn.execute(
-            'SELECT * FROM "BuildLog" WHERE "projectId"=%s AND (%s=\'\' OR ("createdAt",id)>(SELECT "createdAt",id FROM "BuildLog" WHERE id=%s AND "projectId"=%s)) ORDER BY "createdAt",id LIMIT 500',
-            (pid, after, after, pid),
+            'SELECT * FROM "BuildLog" WHERE "projectId"=%s AND (%s=\'\' OR NOT EXISTS (SELECT 1 FROM "BuildLog" WHERE id=%s AND "projectId"=%s) OR ("createdAt",id)>(SELECT "createdAt",id FROM "BuildLog" WHERE id=%s AND "projectId"=%s)) ORDER BY "createdAt",id LIMIT 500',
+            (pid, after, after, pid, after, pid),
         ).fetchall()
         return {"logs": rows}
 

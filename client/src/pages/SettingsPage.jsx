@@ -1,9 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Settings, Lock, SlidersHorizontal, Cpu, KeyRound, Check } from 'lucide-react';
+import { Settings, Lock, SlidersHorizontal, Cpu, KeyRound, Check, Bot } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { authApi } from '../api/auth';
+import { aiApi } from '../api/projects';
+import { AGENTS } from '../lib/agents';
 import Card from '../components/ui/Card';
 import Input from '../components/ui/Input';
 import Button from '../components/ui/Button';
@@ -19,7 +21,17 @@ export default function SettingsPage() {
   const initialSettings = user?.settings || {};
   const [defaultStack, setDefaultStack] = useState(initialSettings.defaultStack || '');
   const [theme, setTheme] = useState(initialSettings.theme || 'light');
+  const [defaultModel, setDefaultModel] = useState(initialSettings.defaultModel || '');
+  const [roleModels, setRoleModels] = useState(initialSettings.roleModels || {});
+  const [models, setModels] = useState([]);
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    aiApi
+      .models()
+      .then((data) => setModels(data.models || []))
+      .catch(() => {});
+  }, []);
 
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -30,7 +42,15 @@ export default function SettingsPage() {
   const saveSettings = async () => {
     setSaving(true);
     try {
-      const data = await authApi.updateSettings({ defaultStack, theme });
+      const cleanedRoles = Object.fromEntries(
+        Object.entries(roleModels).filter(([, v]) => Boolean(v))
+      );
+      const data = await authApi.updateSettings({
+        defaultStack,
+        theme,
+        defaultModel,
+        roleModels: cleanedRoles,
+      });
       await refreshUser();
       toast.success('Settings saved', 'Your preferences were updated.');
       return data;
@@ -129,6 +149,55 @@ export default function SettingsPage() {
                 ))}
               </div>
             </div>
+
+            {models.length > 0 && (
+              <>
+                <div>
+                  <label htmlFor="default-model" className="label-field">Default AI Model</label>
+                  <select
+                    id="default-model"
+                    value={defaultModel}
+                    onChange={(e) => setDefaultModel(e.target.value)}
+                    className="input-field"
+                  >
+                    <option value="">Server default</option>
+                    {models.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name} ({m.provider}) — {m.bestFor}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <p className="label-field flex items-center gap-1.5">
+                    <Bot className="h-3.5 w-3.5 text-accent-soft" />
+                    Per-Agent Model Routing (optional)
+                  </p>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    {AGENTS.map((agent) => (
+                      <label key={agent.role} className="rounded-xl border border-line bg-inset/50 p-3 text-xs">
+                        <span className="font-semibold text-ink">{agent.displayName}</span>
+                        <select
+                          value={roleModels[agent.role] || ''}
+                          onChange={(e) =>
+                            setRoleModels((prev) => ({ ...prev, [agent.role]: e.target.value }))
+                          }
+                          className="input-field mt-1.5 py-1.5 text-xs"
+                        >
+                          <option value="">Use default model</option>
+                          {models.map((m) => (
+                            <option key={m.id} value={m.id}>
+                              {m.name}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              </>
+            )}
 
             <div className="flex items-center justify-end gap-3 border-t border-line pt-5">
               <Button onClick={saveSettings} loading={saving}>

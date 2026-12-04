@@ -27,16 +27,21 @@ import {
   ShieldAlert,
   Wrench,
   Wand2,
+  Network,
+  Sparkles,
 } from 'lucide-react';
 import { projectsApi } from '../api/projects';
+import { reviewsApi } from '../api/reviews';
 import { useToast } from '../context/ToastContext';
 import { apiStream } from '../api/client';
 import { usePolling } from '../hooks/usePolling';
 import { downloadArtifact } from '../api/projects';
-import { cn, formatDateTime } from '../lib/utils';import AgentPipeline from '../components/project/AgentPipeline';
+import { cn, formatDateTime } from '../lib/utils';
+import AgentPipeline from '../components/project/AgentPipeline';
 import ProgressTimeline from '../components/project/ProgressTimeline';
 import FileExplorer from '../components/project/FileExplorer';
 import FileViewer from '../components/project/FileViewer';
+import ArchitectureGraph from '../components/project/ArchitectureGraph';
 import Console from '../components/project/Console';
 import ActivityLog from '../components/project/ActivityLog';
 import VersionsPanel from '../components/project/VersionsPanel';
@@ -49,6 +54,7 @@ import { FullPageLoader } from '../components/ui/Spinner';
 
 const TABS = [
   { key: 'overview', label: 'Build', icon: LayoutGrid },
+  { key: 'architecture', label: 'Architecture', icon: Network },
   { key: 'preview', label: 'Preview', icon: MonitorPlay },
   { key: 'files', label: 'Files', icon: FileCode2 },
   { key: 'versions', label: 'Versions', icon: History },
@@ -116,6 +122,11 @@ function ProjectView({ projectId }) {
   const [repairRunning, setRepairRunning] = useState(false);
   const [repairs, setRepairs] = useState([]);
   const [repairsOpen, setRepairsOpen] = useState(false);
+  const [iterateOpen, setIterateOpen] = useState(false);
+  const [iteratePrompt, setIteratePrompt] = useState('');
+  const [iterateArea, setIterateArea] = useState('all');
+  const [iterating, setIterating] = useState(false);
+  const [auditing, setAuditing] = useState(false);
   const wasBuildActive = useRef(false);
   const prevRepairRunning = useRef(false);
 
@@ -329,6 +340,80 @@ function ProjectView({ projectId }) {
     load();
   };
 
+  const handleSaveFile = async (path, content) => {
+    try {
+      await projectsApi.saveFile(projectId, path, content);
+      toast.success('File saved', path);
+      await load();
+      setSelectedFile({ path, content });
+    } catch (err) {
+      toast.error('Save failed', err.message);
+      throw err;
+    }
+  };
+
+  const handleCreateFile = async (path) => {
+    try {
+      const res = await projectsApi.saveFile(projectId, path, '');
+      toast.success('File created', res.file.path);
+      await load();
+      setSelectedFile(res.file);
+    } catch (err) {
+      toast.error('Could not create file', err.message);
+    }
+  };
+
+  const handleDeleteFile = async (path) => {
+    try {
+      await projectsApi.deleteFile(projectId, path);
+      toast.success('File deleted', path);
+      if (selectedFile?.path === path) setSelectedFile(null);
+      await load();
+    } catch (err) {
+      toast.error('Delete failed', err.message);
+    }
+  };
+
+  const handleIterate = async () => {
+    if (iterating || iteratePrompt.trim().length < 5) return;
+    setIterating(true);
+    try {
+      await projectsApi.iterate(projectId, {
+        prompt: iteratePrompt.trim(),
+        area: iterateArea,
+      });
+      toast.success('AI iteration started', 'Applying your requested changes to the existing codebase.');
+      setIterateOpen(false);
+      setIteratePrompt('');
+      setIsBuilding(true);
+      load();
+    } catch (err) {
+      toast.error('Iteration failed', err.message);
+    } finally {
+      setIterating(false);
+    }
+  };
+
+  const handleSecurityAudit = async () => {
+    if (auditing) return;
+    setAuditing(true);
+    try {
+      await reviewsApi.auditProject(projectId);
+      toast.success('Security audit started', 'Opening Code Review Studio to view findings.');
+      navigate('/app/reviews');
+    } catch (err) {
+      toast.error('Audit failed', err.message);
+    } finally {
+      setAuditing(false);
+    }
+  };
+
+  const openFileFromGraph = (path) => {
+    const match = files.find((f) => f.path === path);
+    if (match) setSelectedFile(match);
+    setTab('files');
+  };
+
   const handleDelete = async () => {
     try {
       await projectsApi.remove(projectId);
@@ -519,6 +604,14 @@ function ProjectView({ projectId }) {
           <Wand2 className="h-4 w-4" />
           Repair with AI
         </Button>
+        <Button variant="secondary" onClick={() => setIterateOpen(true)} disabled={isBuilding || isRecovering || !hasFiles || validating || validationRunning}>
+          <Sparkles className="h-4 w-4" />
+          Iterate with AI
+        </Button>
+        <Button variant="secondary" onClick={handleSecurityAudit} loading={auditing} disabled={!hasFiles}>
+          <ShieldCheck className="h-4 w-4" />
+          Audit
+        </Button>
         {repairs.length > 0 && (
           <Button variant="ghost" onClick={openRepairs} className="shrink-0" aria-label="Repair history">
             <History className="h-4 w-4" />
@@ -682,6 +775,10 @@ function ProjectView({ projectId }) {
             </div>
           )}
 
+          {tab === 'architecture' && (
+            <ArchitectureGraph projectId={projectId} onOpenFile={openFileFromGraph} />
+          )}
+
           {tab === 'preview' && (
             <PreviewPanel projectId={projectId} />
           )}
@@ -689,10 +786,23 @@ function ProjectView({ projectId }) {
           {tab === 'files' && (
             <div className="grid h-[70vh] gap-0 overflow-hidden rounded-2xl border border-line lg:grid-cols-[280px_1fr]">
               <div className="border-b border-line bg-surface/60 p-3 lg:border-b-0 lg:border-r">
-                <FileExplorer fileTree={fileTree} selectedPath={selectedFileObj?.path} onSelect={setSelectedFile} fileCount={files.length} />
+                <FileExplorer
+                  fileTree={fileTree}
+                  selectedPath={selectedFileObj?.path}
+                  onSelect={setSelectedFile}
+                  fileCount={files.length}
+                  canEdit={!isBuilding && !isRecovering && !validationRunning}
+                  onCreateFile={handleCreateFile}
+                  onDeleteFile={handleDeleteFile}
+                />
               </div>
               <div className="min-w-0 overflow-hidden bg-surface/40">
-                <FileViewer file={selectedFileObj} />
+                <FileViewer
+                  projectId={projectId}
+                  file={selectedFileObj}
+                  canEdit={!isBuilding && !isRecovering && !validationRunning}
+                  onSave={handleSaveFile}
+                />
               </div>
             </div>
           )}
@@ -835,6 +945,58 @@ function ProjectView({ projectId }) {
               <p className="mt-1 text-xs text-muted">{a.desc}</p>
             </button>
           ))}
+        </div>
+      </Modal>
+
+      {/* Iterate with AI modal */}
+      <Modal
+        open={iterateOpen}
+        onClose={() => setIterateOpen(false)}
+        title="Iterate on this project with AI"
+        description="Describe a new feature or change. DevForge automatically snapshots the current version and updates only the relevant files."
+        size="lg"
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setIterateOpen(false)}>Cancel</Button>
+            <Button onClick={handleIterate} loading={iterating} disabled={iteratePrompt.trim().length < 5 || iterating}>
+              <Sparkles className="h-4 w-4" /> Apply AI Iteration
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          <div>
+            <label htmlFor="iterate-prompt" className="label-field">Change request</label>
+            <textarea
+              id="iterate-prompt"
+              value={iteratePrompt}
+              onChange={(e) => setIteratePrompt(e.target.value)}
+              rows={4}
+              maxLength={4000}
+              placeholder="e.g. Add pagination, CSV export, and input rate limiting to the main tasks API and UI."
+              className="input-field w-full resize-none"
+            />
+          </div>
+          <div>
+            <p className="label-field">Target layer</p>
+            <div className="grid gap-2 sm:grid-cols-3">
+              {REPAIR_AREAS.map((a) => (
+                <button
+                  key={a.key}
+                  type="button"
+                  onClick={() => setIterateArea(a.key)}
+                  className={cn(
+                    'rounded-xl border px-3 py-2 text-left text-xs font-medium transition-colors',
+                    iterateArea === a.key
+                      ? 'border-accent/60 bg-accent/10 text-ink'
+                      : 'border-line bg-inset/60 text-muted hover:text-ink'
+                  )}
+                >
+                  {a.label}
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
       </Modal>
 

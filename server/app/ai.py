@@ -19,6 +19,58 @@ public_tools = [
 ]
 slots = BoundedSemaphore(max(1, int(os.getenv("OPENROUTER_MAX_CONCURRENCY", "1"))))
 
+CURATED_MODELS = [
+    {
+        "id": "openrouter/free",
+        "name": "OpenRouter Free Router",
+        "provider": "OpenRouter",
+        "tier": "free",
+        "bestFor": "Zero-cost prototyping & general tasks",
+    },
+    {
+        "id": "deepseek/deepseek-chat-v3-0324",
+        "name": "DeepSeek V3",
+        "provider": "DeepSeek",
+        "tier": "balanced",
+        "bestFor": "Full-stack code generation & architecture",
+    },
+    {
+        "id": "qwen/qwen-2.5-coder-32b-instruct",
+        "name": "Qwen 2.5 Coder 32B",
+        "provider": "Qwen",
+        "tier": "coding",
+        "bestFor": "Backend, SQL schemas & test suites",
+    },
+    {
+        "id": "anthropic/claude-3.7-sonnet",
+        "name": "Claude 3.7 Sonnet",
+        "provider": "Anthropic",
+        "tier": "flagship",
+        "bestFor": "Complex reasoning, refactoring & security audits",
+    },
+    {
+        "id": "openai/gpt-4o",
+        "name": "GPT-4o",
+        "provider": "OpenAI",
+        "tier": "flagship",
+        "bestFor": "Product specs, UI design & API contracts",
+    },
+    {
+        "id": "google/gemini-2.5-pro-preview",
+        "name": "Gemini 2.5 Pro",
+        "provider": "Google",
+        "tier": "flagship",
+        "bestFor": "Large-context multi-file codebase analysis",
+    },
+    {
+        "id": "meta-llama/llama-3.3-70b-instruct",
+        "name": "Llama 3.3 70B",
+        "provider": "Meta",
+        "tier": "balanced",
+        "bestFor": "Fast documentation, commit messages & chat",
+    },
+]
+
 
 def status():
     return {
@@ -30,12 +82,63 @@ def status():
 router.get("/ai/status")(status)
 
 
-def deltas(messages):
+@router.get("/ai/models")
+def list_models():
+    default_model = status()["model"]
+    models = list(CURATED_MODELS)
+    if default_model and not any(m["id"] == default_model for m in models):
+        models.insert(
+            0,
+            {
+                "id": default_model,
+                "name": default_model,
+                "provider": "Configured Default",
+                "tier": "default",
+                "bestFor": "Server environment default model",
+            },
+        )
+    return {
+        "configured": status()["configured"],
+        "defaultModel": default_model,
+        "models": models,
+    }
+
+
+def user_default_model(uid, override=None):
+    if isinstance(override, str) and override.strip():
+        return override.strip()[:120]
+    with database() as conn:
+        row = conn.execute('SELECT settings FROM "User" WHERE id=%s', (uid,)).fetchone()
+    model = ((row or {}).get("settings") or {}).get("defaultModel")
+    if isinstance(model, str) and model.strip():
+        return model.strip()[:120]
+    return status()["model"]
+
+
+def parse_json_payload(raw):
+    decoder = json.JSONDecoder()
+    text = raw.strip().lstrip("\ufeff")
+    if text.startswith("```"):
+        text = text.partition("\n")[2].rsplit("```", 1)[0].strip()
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        start = text.find("{")
+        if start < 0:
+            raise ValueError("Model response did not contain a JSON object")
+        try:
+            parsed, _ = decoder.raw_decode(text[start:])
+            return parsed
+        except json.JSONDecodeError as exc:
+            raise ValueError("Model response contained invalid JSON") from exc
+
+
+def deltas(messages, model=None):
     if not status()["configured"]:
         raise RuntimeError("OpenRouter is not configured")
     headers = {"Authorization": "Bearer " + os.environ["OPENROUTER_API_KEY"]}
     payload = {
-        "model": status()["model"],
+        "model": (model or status()["model"]).strip(),
         "messages": messages,
         "stream": True,
         "max_tokens": int(os.getenv("AGENT_MAX_TOKENS", "16384")),
@@ -78,11 +181,11 @@ def frame(payload):
     return "data: " + json.dumps(jsonable_encoder(payload), ensure_ascii=False) + "\n\n"
 
 
-def reply(messages, save=None):
+def reply(messages, save=None, model=None):
     def stream():
         try:
             parts = []
-            for delta in deltas(messages):
+            for delta in deltas(messages, model=model):
                 parts.append(delta)
                 yield frame({"delta": delta})
             content = "".join(parts)
@@ -107,6 +210,45 @@ def reply(messages, save=None):
     )
 
 
+@router.post("/ai/enhance-prompt")
+def enhance_prompt(data: dict, uid=Depends(user_id)):
+    prompt = str(data.get("prompt", "")).strip()
+    if len(prompt) < 5:
+        raise HTTPException(400, "Enter at least 5 characters to generate a blueprint")
+    if len(prompt) > 8000:
+        raise HTTPException(400, "Prompt exceeds 8000 characters")
+    stack = str(data.get("stack", "")).strip()[:100] or "Auto"
+    chosen_model = user_default_model(uid, data.get("model"))
+    system = (
+        "You are a Principal Software Architect. Expand the user's app idea into a concrete engineering blueprint. "
+        "Return ONLY one valid JSON object (no markdown fences) with keys: "
+        '"title" (short app name), '
+        '"enhancedPrompt" (detailed specification including core user flows, auth, validation, persistence, edge cases, and UI polish, max 2500 chars), '
+        '"recommendedStack" (concise stack string, respecting the requested stack unless Auto), '
+        '"architecture" ({"frontend": str, "backend": str, "database": str, "auth": str}), '
+        '"entities" (array of {"name": str, "fields": [str]}), '
+        '"apiEndpoints" (array of {"method": str, "path": str, "purpose": str}), '
+        '"acceptanceCriteria" (array of 4-7 concise testable strings).'
+    )
+    user_payload = json.dumps({"idea": prompt, "requestedStack": stack})
+    try:
+        raw = "".join(
+            deltas(
+                [
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": user_payload},
+                ],
+                model=chosen_model,
+            )
+        )
+        blueprint = parse_json_payload(raw)
+        if not isinstance(blueprint, dict) or not blueprint.get("enhancedPrompt"):
+            raise ValueError("Blueprint missing enhancedPrompt")
+    except (RuntimeError, ValueError) as exc:
+        raise HTTPException(502, str(exc))
+    return {"blueprint": blueprint, "model": chosen_model}
+
+
 @router.get("/ai-tools")
 def tools(uid=Depends(user_id)):
     return {"tools": public_tools, "categories": catalog["categories"]}
@@ -126,7 +268,11 @@ def run_tool(data: dict, uid=Depends(user_id)):
     ]
     if not messages:
         raise HTTPException(400, "A message is required")
-    return reply([{"role": "system", "content": tool["systemPrompt"]}, *messages])
+    chosen_model = user_default_model(uid, data.get("model"))
+    return reply(
+        [{"role": "system", "content": tool["systemPrompt"]}, *messages],
+        model=chosen_model,
+    )
 
 
 def conversation(conn, cid, uid):
@@ -227,6 +373,7 @@ def send(cid: str, data: dict, uid=Depends(user_id)):
             )
             return {"message": message}
 
+    chosen_model = user_default_model(uid, data.get("model"))
     return reply(
         [
             {
@@ -236,4 +383,5 @@ def send(cid: str, data: dict, uid=Depends(user_id)):
             *reversed(history),
         ],
         save,
+        model=chosen_model,
     )

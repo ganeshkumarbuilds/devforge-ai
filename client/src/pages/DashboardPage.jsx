@@ -102,10 +102,10 @@ export default function DashboardPage() {
 
   const statusTotal = counts.running + counts.validating + counts.recovering + counts.completed + counts.failed + counts.validation_failed;
 
-  const handleGenerate = async ({ prompt, stack }) => {
+  const handleGenerate = async ({ prompt, stack, model, blueprint }) => {
     setGenerating(true);
     try {
-      const data = await projectsApi.generate({ prompt, stack });
+      const data = await projectsApi.generate({ prompt, stack, model, blueprint });
       toast.success('Build started', 'Your AI engineering team is on it.');
       navigate(`/app/projects/${data.project.id}`);
     } catch (err) {

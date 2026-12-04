@@ -9,4 +9,5 @@ export const authApi = {
   updateSettings: (data) => apiFetch('/auth/settings', { method: 'PATCH', body: { settings: data } }),
   changePassword: (data) => apiFetch('/auth/change-password', { method: 'POST', body: data }),
   sessions: () => apiFetch('/auth/sessions'),
+  revokeSession: (id) => apiFetch(`/auth/sessions/${id}`, { method: 'DELETE' }),
 };

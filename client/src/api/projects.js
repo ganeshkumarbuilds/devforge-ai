@@ -17,7 +17,12 @@ export const projectsApi = {
   remove: (id) => apiFetch(`/projects/${id}`, { method: 'DELETE' }),
   rebuild: (id) => apiFetch(`/projects/${id}/rebuild`, { method: 'POST' }),
   validate: (id) => apiFetch(`/projects/${id}/validate`, { method: 'POST', timeout: 600000 }),
-  repair: (id, area) => apiFetch(`/projects/${id}/repair`, { method: 'POST', body: { area }, timeout: 20000 }),
+  repair: (id, area, model) => apiFetch(`/projects/${id}/repair`, { method: 'POST', body: { area, model }, timeout: 20000 }),
+  iterate: (id, data) => apiFetch(`/projects/${id}/iterate`, { method: 'POST', body: data, timeout: 20000 }),
+  saveFile: (id, path, content) => apiFetch(`/projects/${id}/files`, { method: 'PUT', body: { path, content } }),
+  deleteFile: (id, path) => apiFetch(`/projects/${id}/files?path=${encodeURIComponent(path)}`, { method: 'DELETE' }),
+  fileAiAssist: (id, data) => apiFetch(`/projects/${id}/files/ai-assist`, { method: 'POST', body: data, timeout: 120000 }),
+  architecture: (id) => apiFetch(`/projects/${id}/architecture`),
   listRepairs: (id) => apiFetch(`/projects/${id}/repairs`),
   logs: (id, after) => apiFetch(`/projects/${id}/logs${after ? `?after=${after}` : ''}`),
   status: () => apiFetch('/projects/status'),
@@ -40,6 +45,8 @@ export const projectsApi = {
 
 export const aiApi = {
   status: () => apiFetch('/ai/status'),
+  models: () => apiFetch('/ai/models'),
+  enhancePrompt: (data) => apiFetch('/ai/enhance-prompt', { method: 'POST', body: data, timeout: 120000 }),
 };
 
 export function downloadFile(blob, filename) {

@@ -7,8 +7,8 @@ from fastapi import HTTPException
 from fastapi.encoders import jsonable_encoder
 from psycopg.types.json import Jsonb
 
-from . import runner
-from .ai import deltas, status
+from . import analyzer, runner
+from .ai import deltas, parse_json_payload, status
 from .db import database, insert, now
 
 ROLES = [
@@ -74,6 +74,14 @@ def log(conn, pid, message, role="system", level="info", aid=None):
     )
 
 
+def normalize_ai_path(name):
+    cleaned = str(name or "").strip().replace("\\", "/")
+    while cleaned.startswith("./"):
+        cleaned = cleaned[2:]
+    cleaned = cleaned.lstrip("/")
+    return runner.source_path(cleaned)
+
+
 def save_file(conn, pid, name, content):
     from uuid import uuid4
 
@@ -82,9 +90,10 @@ def save_file(conn, pid, name, content):
         'INSERT INTO "ProjectFile" (id,"projectId",path,content,language) VALUES (%s,%s,%s,%s,%s) ON CONFLICT ("projectId",path) DO UPDATE SET content=excluded.content,language=excluded.language',
         (uuid4().hex, pid, name, content, PurePosixPath(name).suffix.lstrip(".")),
     )
+    return name
 
 
-def snapshot(conn, project, notes=None):
+def snapshot(conn, project, notes=None, model=None):
     pid = project["id"]
     conn.execute('SELECT id FROM "Project" WHERE id=%s FOR UPDATE', (pid,))
     files = source(conn, pid)
@@ -105,7 +114,7 @@ def snapshot(conn, project, notes=None):
         number=number,
         version=f"v{number}",
         prompt=project["description"],
-        model=status()["model"],
+        model=model or status()["model"],
         files=Jsonb(files),
         logs=Jsonb(jsonable_encoder(list(reversed(logs)))),
         summary=f"Snapshot of {len(files)} files",
@@ -115,22 +124,7 @@ def snapshot(conn, project, notes=None):
 
 
 def parse_agent_result(raw):
-    decoder = json.JSONDecoder()
-    text = raw.strip().lstrip("\ufeff")
-    if text.startswith("```"):
-        text = text.partition("\n")[2].rsplit("```", 1)[0].strip()
-
-    try:
-        result = json.loads(text)
-    except json.JSONDecodeError:
-        start = text.find("{")
-        if start < 0:
-            raise ValueError("Agent response did not contain a JSON object")
-        try:
-            result, _ = decoder.raw_decode(text[start:])
-        except json.JSONDecodeError as exc:
-            raise ValueError("Agent response contained invalid JSON") from exc
-
+    result = parse_json_payload(raw)
     if not isinstance(result, dict):
         raise ValueError("Agent response must be a JSON object")
     files = result.get("files")
@@ -146,10 +140,10 @@ def parse_agent_result(raw):
     return result
 
 
-def run_agent(messages, on_delta=None):
+def run_agent(messages, on_delta=None, model=None):
     for attempt in range(2):
         chunks = []
-        for delta in deltas(messages):
+        for delta in deltas(messages, model=model):
             chunks.append(delta)
             if on_delta:
                 on_delta(delta, attempt)
@@ -240,7 +234,15 @@ def validate(pid):
     }
 
 
-def generate(pid, repair=None, retries=None):
+def resolve_role_model(settings, role, override=None):
+    role_models = (settings or {}).get("roleModels") or {}
+    chosen = role_models.get(role) or override or (settings or {}).get("defaultModel")
+    if isinstance(chosen, str) and chosen.strip():
+        return chosen.strip()[:120]
+    return status()["model"]
+
+
+def generate(pid, repair=None, retries=None, model=None, blueprint=None):
     if retries is None:
         retries = max(0, int(os.getenv("VALIDATION_AUTO_REPAIR_MAX_RETRIES", "2")))
     agent_id = None
@@ -252,6 +254,8 @@ def generate(pid, repair=None, retries=None):
             ).fetchone()
             files = {f["path"]: f["content"] for f in source(conn, pid)}
             original = dict(files)
+        user_settings = project.get("settings") or {}
+        base_model = resolve_role_model(user_settings, "default", model)
         summaries = []
         selected = {
             "backend": "backend-engineer",
@@ -267,6 +271,7 @@ def generate(pid, repair=None, retries=None):
                 and role != selected[repair["area"]]
             ):
                 continue
+            role_model = resolve_role_model(user_settings, role, model)
             with database() as conn:
                 row = insert(
                     conn,
@@ -280,18 +285,24 @@ def generate(pid, repair=None, retries=None):
                     updatedAt=now(),
                 )
                 agent_id = row["id"]
-                log(conn, pid, title + " started", role, aid=agent_id)
+                log(
+                    conn,
+                    pid,
+                    f"{title} started ({role_model})",
+                    role,
+                    aid=agent_id,
+                )
             spec = {
                 "request": project["description"],
                 "stack": project["stack"],
-                "preferredAppTheme": (project.get("settings") or {}).get(
-                    "theme", "light"
-                ),
+                "preferredAppTheme": user_settings.get("theme", "light"),
                 "priorDecisions": summaries,
                 "validationError": project.get("validationError"),
                 "existingPaths": list(files),
                 "source": {k: v[:6000] for k, v in list(files.items())[:24]},
             }
+            if blueprint and isinstance(blueprint, dict):
+                spec["blueprint"] = blueprint
             messages = [
                 {
                     "role": "system",
@@ -325,12 +336,24 @@ def generate(pid, repair=None, retries=None):
                         )
                     last = monotonic()
 
-            result = run_agent(messages, save_progress)
+            result = run_agent(messages, save_progress, model=role_model)
             summary = str(result.get("summary", ""))[:3000]
             with database() as conn:
                 for f in result.get("files", []):
-                    save_file(conn, pid, f["path"], f["content"])
-                    files[f["path"]] = f["content"]
+                    try:
+                        normalized = normalize_ai_path(f["path"])
+                    except ValueError:
+                        log(
+                            conn,
+                            pid,
+                            f"Skipped invalid generated path: {f['path'][:120]}",
+                            role,
+                            "warn",
+                            agent_id,
+                        )
+                        continue
+                    save_file(conn, pid, normalized, f["content"])
+                    files[normalized] = f["content"]
                 if idx == 0 and result.get("title"):
                     conn.execute(
                         'UPDATE "Project" SET title=%s WHERE id=%s',
@@ -351,7 +374,7 @@ def generate(pid, repair=None, retries=None):
             summaries.append(summary)
             agent_id = None
         with database() as conn:
-            snapshot(conn, project)
+            snapshot(conn, project, model=base_model)
         report = validate(pid)
         if repair:
             changed = sorted(
@@ -368,7 +391,7 @@ def generate(pid, repair=None, retries=None):
                     ),
                 )
         if not report["ok"] and retries:
-            message = report["issues"][0]["detail"]
+            message = (report.get("issues") or [{}])[0].get("detail", "")
             if any(
                 marker in message.lower()
                 for marker in (
@@ -392,11 +415,11 @@ def generate(pid, repair=None, retries=None):
                     "RepairRun",
                     projectId=pid,
                     area="all",
-                    model=status()["model"],
+                    model=base_model,
                     status="running",
                     updatedAt=now(),
                 )
-            generate(pid, next_repair, retries - 1)
+            generate(pid, next_repair, retries - 1, model=model)
     except Exception as exc:
         error = (
             str(exc)[:2000]
@@ -419,3 +442,157 @@ def generate(pid, repair=None, retries=None):
                     (error, repair["id"]),
                 )
             log(conn, pid, error, "system", "error")
+
+
+def iterate_project(pid, instruction, target_area="all", model=None):
+    """Apply an incremental feature/change request to existing project files."""
+    try:
+        with database() as conn:
+            project = conn.execute(
+                'SELECT p.*, u.settings FROM "Project" p JOIN "User" u ON u.id=p."ownerId" WHERE p.id=%s',
+                (pid,),
+            ).fetchone()
+            if not project:
+                return
+            user_settings = project.get("settings") or {}
+            chosen_model = resolve_role_model(user_settings, "backend-engineer", model)
+            files = {f["path"]: f["content"] for f in source(conn, pid)}
+            if files:
+                snapshot(
+                    conn,
+                    project,
+                    notes=f"Pre-iteration: {instruction[:160]}",
+                    model=chosen_model,
+                )
+            log(
+                conn,
+                pid,
+                f"Incremental AI iteration started ({target_area}): {instruction[:240]}",
+                "iterator",
+            )
+        spec = {
+            "projectTitle": project["title"],
+            "originalPrompt": project["description"],
+            "stack": project["stack"],
+            "targetArea": target_area,
+            "changeRequest": instruction,
+            "existingPaths": list(files),
+            "source": {k: v[:7000] for k, v in list(files.items())[:28]},
+        }
+        messages = [
+            {
+                "role": "system",
+                "content": (
+                    "You are a Senior Full-Stack Engineer applying an incremental change to an existing codebase. "
+                    "Modify ONLY the files needed (and add new files if required) to fulfill the changeRequest cleanly "
+                    "while preserving existing functionality. Return ONLY JSON: "
+                    '{"summary":"...", "title":"...", "files":[{"path":"relative/path","content":"full updated file text"}]}. '
+                    "Do not wrap the JSON in markdown."
+                ),
+            },
+            {"role": "user", "content": json.dumps(spec)},
+        ]
+        result = run_agent(messages, model=chosen_model)
+        updated_files = result.get("files", [])
+        saved_count = 0
+        with database() as conn:
+            for f in updated_files:
+                try:
+                    normalized = normalize_ai_path(f["path"])
+                except ValueError:
+                    log(
+                        conn,
+                        pid,
+                        f"Skipped invalid path from iterator: {f['path'][:120]}",
+                        "iterator",
+                        "warn",
+                    )
+                    continue
+                save_file(conn, pid, normalized, f["content"])
+                saved_count += 1
+            if saved_count or files:
+                snapshot(
+                    conn,
+                    project,
+                    notes=f"Iteration: {instruction[:160]}",
+                    model=chosen_model,
+                )
+            conn.execute(
+                'UPDATE "Project" SET status=\'completed\',validated=false,"validationStatus"=\'none\',"updatedAt"=now() WHERE id=%s',
+                (pid,),
+            )
+            log(
+                conn,
+                pid,
+                f"AI iteration updated {saved_count} file(s): {result.get('summary', '')[:300]}",
+                "iterator",
+                "success",
+            )
+    except Exception as exc:
+        error = (
+            str(exc)[:2000]
+            if isinstance(exc, (RuntimeError, ValueError))
+            else "Incremental AI iteration failed"
+        )
+        with database() as conn:
+            conn.execute(
+                'UPDATE "Project" SET status=\'failed\',error=%s,"updatedAt"=now() WHERE id=%s',
+                (error, pid),
+            )
+            log(conn, pid, error, "iterator", "error")
+
+
+def ai_assist_file(project, files, path, content, instruction, action="custom", model=None):
+    """Propose an AI edit or companion test/doc file for a single file."""
+    action_prompts = {
+        "refactor": "Refactor this file for clarity, modularity, and best practices while preserving behavior.",
+        "fix": "Find and fix bugs, edge cases, and potential runtime or security issues in this file.",
+        "tests": "Generate a thorough, runnable unit/integration test file for this module.",
+        "document": "Add clear docstrings/JSDoc comments and inline explanations for non-obvious logic.",
+        "custom": "Follow the user's instruction accurately while preserving project conventions.",
+    }
+    layer_roles = {
+        "frontend": "frontend-engineer",
+        "database": "database-engineer",
+        "tests": "qa-engineer",
+        "docs": "documentation-engineer",
+        "devops": "deployment-engineer",
+    }
+    role = layer_roles.get(analyzer.classify_layer(path), "backend-engineer")
+    chosen_model = resolve_role_model(project.get("settings"), role, model)
+    payload = {
+        "projectTitle": project["title"],
+        "stack": project["stack"],
+        "targetPath": path,
+        "action": action,
+        "instruction": instruction or action_prompts.get(action, action_prompts["custom"]),
+        "existingPaths": [f["path"] for f in files][:60],
+        "fileContent": content[:24000],
+    }
+    messages = [
+        {
+            "role": "system",
+            "content": (
+                "You are an expert software engineer assistant. "
+                + action_prompts.get(action, action_prompts["custom"])
+                + " Return ONLY one JSON object (no markdown fences) with keys: "
+                '"explanation" (concise summary of changes), '
+                '"suggestedPath" (relative file path — keep targetPath unless action is "tests" where a test path is better), '
+                '"updatedContent" (the complete file text).'
+            ),
+        },
+        {"role": "user", "content": json.dumps(payload)},
+    ]
+    raw = "".join(deltas(messages, model=chosen_model))
+    parsed = parse_json_payload(raw)
+    if not isinstance(parsed, dict) or not isinstance(parsed.get("updatedContent"), str):
+        raise ValueError("AI copilot did not return updatedContent")
+    if len(parsed["updatedContent"].encode("utf8")) > 500_000:
+        raise ValueError("Generated file exceeds 500 KB limit")
+    suggested_path = normalize_ai_path(str(parsed.get("suggestedPath") or path))
+    return {
+        "explanation": str(parsed.get("explanation") or "Proposed update ready."),
+        "suggestedPath": suggested_path,
+        "updatedContent": parsed["updatedContent"],
+        "model": chosen_model,
+    }

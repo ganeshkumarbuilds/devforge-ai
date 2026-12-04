@@ -7,6 +7,7 @@ import DashboardPage from './pages/DashboardPage';
 import ProjectWorkspace from './pages/ProjectWorkspace';
 import AiWorkspace from './pages/AiWorkspace';
 import AiToolsPage from './pages/AiToolsPage';
+import CodeReviewsPage from './pages/CodeReviewsPage';
 import SettingsPage from './pages/SettingsPage';
 import ProfilePage from './pages/ProfilePage';
 import NotFoundPage from './pages/NotFoundPage';
@@ -16,6 +17,7 @@ import AppShell from './components/layout/AppShell';
 const pageNames = {
   '/login': 'Sign in', '/register': 'Create account', '/app/dashboard': 'Dashboard',
   '/app/workspace': 'AI workspace', '/app/ai-tools': 'AI tools',
+  '/app/reviews': 'Code reviews',
   '/app/settings': 'Settings', '/app/profile': 'Profile',
 };
 
@@ -44,6 +46,7 @@ export default function App() {
         <Route path="dashboard" element={<DashboardPage />} />
         <Route path="workspace" element={<AiWorkspace />} />
         <Route path="ai-tools" element={<AiToolsPage />} />
+        <Route path="reviews" element={<CodeReviewsPage />} />
         <Route path="projects/:projectId" element={<ProjectWorkspace />} />
         <Route path="settings" element={<SettingsPage />} />
         <Route path="profile" element={<ProfilePage />} />

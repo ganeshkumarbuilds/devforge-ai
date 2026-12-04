@@ -34,7 +34,7 @@ app = FastAPI(title="DevForge API", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[s.strip() for s in os.getenv("CORS_ORIGIN", "*").split(",")],
-    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type", "X-Session-Token"],
     expose_headers=["X-Session-Token", "Content-Disposition", "X-Archive-SHA256"],
 )
@@ -119,10 +119,23 @@ async def limits(request: Request, call_next):
     path = request.url.path
     if request.method == "POST" and (
         path.startswith("/api/auth/")
-        or path.endswith(("/generate", "/run", "/messages", "/repair", "/upload"))
+        or path.endswith(
+            (
+                "/generate",
+                "/run",
+                "/messages",
+                "/repair",
+                "/upload",
+                "/enhance-prompt",
+                "/iterate",
+                "/ai-assist",
+            )
+        )
+        or path.startswith("/api/reviews/project/")
     ):
         t = monotonic()
-        key = (request.client.host if request.client else "", path.rsplit("/", 1)[-1])
+        bucket = "review-project" if path.startswith("/api/reviews/project/") else path.rsplit("/", 1)[-1]
+        key = (request.client.host if request.client else "", bucket)
         if len(windows) > 4096:
             for expired in [k for k, v in windows.items() if not v or v[-1] <= t - 60]:
                 del windows[expired]

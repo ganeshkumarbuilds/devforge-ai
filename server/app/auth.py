@@ -55,7 +55,7 @@ def user_id(request: Request):
             raise HTTPException(401, "Invalid session")
         with database() as conn:
             valid = conn.execute(
-                'SELECT id FROM "Session" WHERE "userId"=%s AND "tokenHash"=%s AND "revokedAt" IS NULL AND "expiresAt">now()',
+                'UPDATE "Session" SET "lastSeen"=now() WHERE "userId"=%s AND "tokenHash"=%s AND "revokedAt" IS NULL AND "expiresAt">now() RETURNING id',
                 (claims["sub"], hashed),
             ).fetchone()
         if not valid:
@@ -169,16 +169,23 @@ def profile(data: dict, uid=Depends(user_id)):
             'UPDATE "User" SET name=%s,"updatedAt"=now() WHERE id=%s RETURNING *',
             (name, uid),
         ).fetchone()
+        if not user:
+            raise HTTPException(401, "User no longer exists")
         return {"user": safe_user(user)}
 
 
 @router.patch("/settings")
 def settings(data: dict, uid=Depends(user_id)):
+    payload = data.get("settings", data)
+    if not isinstance(payload, dict):
+        raise HTTPException(400, "Settings must be a JSON object")
     with database() as conn:
         row = conn.execute(
             """UPDATE "User" SET settings=coalesce(settings,'{}'::jsonb) || %s,"updatedAt"=now() WHERE id=%s RETURNING settings""",
-            (Jsonb(data.get("settings", data)), uid),
+            (Jsonb(payload), uid),
         ).fetchone()
+        if not row:
+            raise HTTPException(401, "User no longer exists")
         return row
 
 
@@ -191,6 +198,18 @@ def sessions(uid=Depends(user_id)):
                 (uid,),
             ).fetchall()
         }
+
+
+@router.delete("/sessions/{sid}")
+def revoke_session(sid: str, uid=Depends(user_id)):
+    with database() as conn:
+        row = conn.execute(
+            'UPDATE "Session" SET "revokedAt"=now() WHERE id=%s AND "userId"=%s AND "revokedAt" IS NULL RETURNING id,"revokedAt"',
+            (sid, uid),
+        ).fetchone()
+        if not row:
+            raise HTTPException(404, "Active session not found")
+    return {"ok": True, "session": row}
 
 
 @router.post("/logout")
