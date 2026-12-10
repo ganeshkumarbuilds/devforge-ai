@@ -2,7 +2,7 @@ import Logo from '../components/ui/Logo';
 import PlatformOverview from '../components/home/PlatformOverview';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, Workflow } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Circle, Workflow } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { AGENTS } from '../lib/agents';
 
@@ -38,7 +38,7 @@ export default function LandingPage() {
             {stages.map(item => <button key={item.name} type="button" aria-pressed={stage === item} onClick={() => setStage(item)} className={`rounded-md py-2 text-sm font-medium transition-colors ${stage === item ? 'bg-[#deecdf] text-[#20452c]' : 'text-muted hover:bg-inset'}`}>{item.name}</button>)}
           </div>
           <ul key={stage.name} className="min-h-[250px] divide-y divide-[#e2e8e1] px-6 py-2" aria-live="polite">
-            {stage.roles.map(agent => <li key={agent.role} className="py-4"><h3 className="font-semibold">{agent.displayName}</h3><p className="mt-1 text-sm text-muted">{agent.blurb}</p></li>)}
+            {stage.roles.map((agent, index) => <li key={agent.role} className="flex gap-3 py-4 motion-safe:animate-[fade-in_.35s_ease-out_both]" style={{ animationDelay: `${index * 80}ms` }}><span className="mt-0.5 text-accent">{index === 0 ? <Circle className="h-5 w-5 motion-safe:animate-pulse" /> : <CheckCircle2 className="h-5 w-5" />}</span><div><h3 className="font-semibold">{agent.displayName}</h3><p className="mt-1 text-sm text-muted">{agent.blurb}</p></div></li>)}
           </ul>
         </section>
       </section>

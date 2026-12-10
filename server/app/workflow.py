@@ -55,6 +55,20 @@ ROLES = [
 ]
 
 
+def stack_contract(stack):
+    """Give agents an explicit, conventional destination for each stack."""
+    value = (stack or "").lower()
+    if "fastapi" in value and any(token in value for token in ("react", "vite", "next")):
+        return {"layout": "client/ web app, server/ FastAPI service, root Dockerfile", "required": ["client/package.json", "client/src/", "server/requirements.txt", "server/app/main.py", "Dockerfile", "README.md"]}
+    if "next" in value:
+        return {"layout": "Next.js application at repository root", "required": ["package.json", "app/", "Dockerfile", "README.md"]}
+    if "fastapi" in value or "python" in value:
+        return {"layout": "FastAPI application at repository root", "required": ["requirements.txt", "app/main.py", "Dockerfile", "README.md"]}
+    if any(token in value for token in ("react", "vite", "typescript", "javascript")):
+        return {"layout": "web application at repository root", "required": ["package.json", "src/", "Dockerfile", "README.md"]}
+    return {"layout": "conventional requested-stack repository", "required": ["Dockerfile", "README.md"]}
+
+
 def source(conn, pid):
     return conn.execute(
         'SELECT path,content,language FROM "ProjectFile" WHERE "projectId"=%s ORDER BY path',
@@ -285,6 +299,7 @@ def generate(pid, repair=None, retries=None, model=None, blueprint=None):
             original = dict(files)
         user_settings = project.get("settings") or {}
         base_model = resolve_role_model(user_settings, "default", model)
+        contract = stack_contract(project["stack"])
         summaries = []
         selected = {
             "backend": "backend-engineer",
@@ -329,6 +344,7 @@ def generate(pid, repair=None, retries=None, model=None, blueprint=None):
                 "validationError": project.get("validationError"),
                 "existingPaths": list(files),
                 "source": context_files(files, role),
+                "fileContract": contract,
             }
             if blueprint and isinstance(blueprint, dict):
                 spec["blueprint"] = blueprint
@@ -336,7 +352,7 @@ def generate(pid, repair=None, retries=None, model=None, blueprint=None):
                 {
                     "role": "system",
                     "content": task
-                    + ' Return only JSON {"summary":"...", "title":"...", "files":[{"path":"relative/path","content":"full file text"}]}. Planning roles may return an empty file list. Respect the requested technology stack. Do not wrap the JSON in markdown.',
+                    + ' Return only JSON {"summary":"...", "title":"...", "files":[{"path":"relative/path","content":"full file text"}]}. Planning roles may return an empty file list. Respect fileContract exactly, preserve compatible existing files, and return complete content only for files you own or change. The deployment role must create a root Dockerfile. Do not wrap the JSON in markdown.',
                 },
                 {"role": "user", "content": json.dumps(spec)},
             ]

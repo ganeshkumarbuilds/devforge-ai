@@ -6,6 +6,12 @@ from app import workflow
 
 
 class AgentResponseTest(unittest.TestCase):
+    def test_stack_contract_uses_conventional_fastapi_react_layout(self):
+        contract = workflow.stack_contract("React + Vite, FastAPI, PostgreSQL")
+        self.assertIn("client/package.json", contract["required"])
+        self.assertIn("server/app/main.py", contract["required"])
+        self.assertIn("Dockerfile", contract["required"])
+
     def test_parses_fenced_json_and_json_with_leading_commentary(self):
         result = {
             "summary": "Created a page",

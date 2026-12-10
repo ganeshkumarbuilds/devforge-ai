@@ -47,18 +47,31 @@ def slug(project):
     )
 
 
-def archive(files):
+def archive(files, project=None):
     output = io.BytesIO()
     seen = set()
+    root = slug(project) + "/" if project else ""
     with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as z:
         for f in files:
             path = runner.source_path(f["path"])
             if path in seen:
                 raise HTTPException(409, "Duplicate archive path")
             seen.add(path)
-            z.writestr(path, f["content"].encode())
+            z.writestr(root + path, f["content"].encode())
     if not seen:
         raise HTTPException(404, "No generated files yet")
+    if project:
+        manifest = {
+            "format": "devforge-project-handoff/v1",
+            "project": {"title": project["title"], "stack": project["stack"]},
+            "validated": bool(project["validated"]),
+            "files": [
+                {"path": f["path"], "sha256": hashlib.sha256(f["content"].encode()).hexdigest()}
+                for f in files
+            ],
+        }
+        with zipfile.ZipFile(output, "a", compression=zipfile.ZIP_DEFLATED) as z:
+            z.writestr(root + "DEVFORGE_MANIFEST.json", json.dumps(manifest, indent=2))
     return output.getvalue()
 
 
@@ -100,7 +113,7 @@ def download(pid: str, uid=Depends(user_id)):
                     },
                 },
             )
-        data = archive(workflow.source(conn, pid))
+        data = archive(workflow.source(conn, pid), p)
         insert(conn, "Download", projectId=pid, userId=uid, kind="zip", size=len(data))
     response = attachment(data, slug(p) + ".zip", "application/zip")
     response.headers["X-Archive-SHA256"] = hashlib.sha256(data).hexdigest()

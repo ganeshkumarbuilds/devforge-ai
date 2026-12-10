@@ -152,7 +152,11 @@ class ApiContractTest(unittest.TestCase):
             hashlib.sha256(response.content).hexdigest(),
         )
         with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
-            self.assertEqual(archive.read("README.md"), b"source bytes")
+            root = "fixture/"
+            self.assertEqual(archive.read(root + "README.md"), b"source bytes")
+            manifest = json.loads(archive.read(root + "DEVFORGE_MANIFEST.json"))
+            self.assertEqual(manifest["project"]["stack"], "Python")
+            self.assertEqual(manifest["files"][0]["path"], "README.md")
         self.assertEqual(
             self.client.get(path + "/download", headers=other).status_code, 404
         )

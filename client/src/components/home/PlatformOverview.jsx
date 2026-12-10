@@ -1,13 +1,15 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Activity, Files, GitCompare, Monitor, Package, ScanLine, MessagesSquare } from 'lucide-react';
+import { Activity, Files, GitCompare, MonitorPlay, Package, ScanLine, MessagesSquare } from 'lucide-react';
 import { apiFetch } from '../../api/client';
 
 const metrics = [
   ['projects', 'Projects'],
-  ['files', 'Project files'],
-  ['versions', 'Saved versions'],
-  ['downloads', 'Recorded downloads'],
+  ['verifiedProjects', 'Verified builds'],
+  ['activeBuilds', 'Builds in progress'],
+  ['agentRuns', 'Agent handoffs'],
+  ['files', 'Source files'],
+  ['downloads', 'ZIP handoffs'],
 ];
 
 const features = [
@@ -16,8 +18,8 @@ const features = [
   [ScanLine, 'Validate and repair', 'Inspect build checks, review failures and request a repair for a specific layer or the whole project.'],
   [GitCompare, 'Compare versions', 'Save a snapshot, inspect file differences and restore an earlier version.'],
   [MessagesSquare, 'Work through an idea', 'Keep engineering conversations in the AI workspace and revisit earlier discussions.'],
-  [Monitor, 'Organize projects', 'Search your dashboard, filter by stack or build status and keep favorite projects close.'],
-  [Package, 'Export the handoff', 'Download the source archive, documentation, build logs and deployment configuration from the workspace.'],
+  [MonitorPlay, 'Run a live demo', 'Launch the validated project in an isolated browser preview and follow its runtime logs as it starts.'],
+  [Package, 'Export the handoff', 'Download a verified ZIP with the requested stack layout, every generated file and a checksum manifest.'],
 ];
 
 export default function PlatformOverview({ authenticated }) {
@@ -52,14 +54,14 @@ export default function PlatformOverview({ authenticated }) {
           <div className="flex flex-wrap items-baseline justify-between gap-3">
             <h2 className="text-3xl font-semibold tracking-tight">Platform activity</h2>
             <p role="status" className="text-sm text-[#c4d8c9]">
-              {failed ? 'Refresh unavailable. Retrying shortly.' : 'Refreshes every 30 seconds.'}
+              {failed ? 'Refresh unavailable. Retrying shortly.' : <><span className="mr-2 inline-block h-2 w-2 rounded-full bg-emerald-300 motion-safe:animate-pulse" />Live platform data, refreshes every 30 seconds.</>}
               {timestamp && ` Last updated at ${timestamp}.`}
             </p>
           </div>
-          <dl className="mt-8 grid grid-cols-2 gap-6 sm:grid-cols-4">
-            {metrics.map(([key, label]) => <div key={key} className="flex flex-col-reverse border-t border-white/25 pt-4">
+          <dl className="mt-8 grid grid-cols-2 gap-6 sm:grid-cols-3 lg:grid-cols-6">
+            {metrics.map(([key, label]) => <div key={key} className="flex flex-col-reverse border-t border-white/25 pt-4 transition-transform duration-300 hover:-translate-y-1">
               <dt className="mt-2 text-sm text-[#d4e0d7]">{label}</dt>
-              <dd className="text-4xl font-semibold tabular-nums tracking-tight">{snapshot?.counts ? snapshot.counts[key].toLocaleString() : '—'}</dd>
+              <dd className="text-3xl font-semibold tabular-nums tracking-tight sm:text-4xl">{snapshot?.counts ? (snapshot.counts[key] ?? 0).toLocaleString() : '-'}</dd>
             </div>)}
           </dl>
         </div>

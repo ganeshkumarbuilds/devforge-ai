@@ -94,7 +94,14 @@ def overview():
             try:
                 with db.database() as conn:
                     counts = conn.execute(
-                        'SELECT (SELECT count(*) FROM "Project") AS projects,(SELECT count(*) FROM "ProjectFile") AS files,(SELECT count(*) FROM "ProjectVersion") AS versions,(SELECT count(*) FROM "Download") AS downloads'
+                        '''SELECT
+                            (SELECT count(*) FROM "Project") AS projects,
+                            (SELECT count(*) FROM "ProjectFile") AS files,
+                            (SELECT count(*) FROM "ProjectVersion") AS versions,
+                            (SELECT count(*) FROM "Download") AS downloads,
+                            (SELECT count(*) FROM "Project" WHERE status IN ('running','recovering','validating')) AS "activeBuilds",
+                            (SELECT count(*) FROM "Project" WHERE validated=true) AS "verifiedProjects",
+                            (SELECT count(*) FROM "AgentRun") AS "agentRuns"'''
                     ).fetchone()
             except (PoolTimeout, OperationalError):
                 pass

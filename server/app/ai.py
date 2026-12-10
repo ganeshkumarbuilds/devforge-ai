@@ -156,6 +156,13 @@ def deltas(messages, model=None, json_mode=False):
                 if res.status_code in (429, 529) and attempt < 3:
                     time.sleep(2**attempt)
                     continue
+                # Free-router providers do not all implement response_format.
+                # Keep the prompt-level JSON contract instead of failing the
+                # agent if a provider rejects that optional API feature.
+                if res.status_code == 400 and json_mode and "response_format" in payload:
+                    payload.pop("response_format", None)
+                    json_mode = False
+                    continue
                 if res.is_error:
                     raise RuntimeError(
                         f"Model provider returned HTTP {res.status_code}"
