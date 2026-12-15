@@ -112,6 +112,28 @@ class ApiContractTest(unittest.TestCase):
         self.assertLessEqual(len(compact), 12)
         self.assertLessEqual(sum(map(len, compact.values())), 12 * 2800)
 
+    def test_automatic_repair_runs_one_agent_and_revalidates(self):
+        from app import runner, workflow
+
+        owner = self.register("repair")
+        response = json.dumps({"files": [
+            {"path": "Dockerfile", "content": "FROM scratch"},
+            {"path": "README.md", "content": "Example"},
+        ]})
+        with patch.object(workflow, "deltas", return_value=[response]) as model, patch.object(
+            runner, "build", side_effect=[RuntimeError("broken Dockerfile"), None]
+        ) as build, patch.object(runner, "restart"):
+            created = self.client.post(
+                "/api/projects/generate", headers=owner,
+                json={"prompt": "Generate a test app", "stack": "Python"},
+            )
+        pid = created.json()["project"]["id"]
+        data = self.client.get(f"/api/projects/{pid}", headers=owner).json()
+        self.assertEqual(model.call_count, 9)
+        self.assertEqual(build.call_count, 2)
+        self.assertIn("broken Dockerfile", model.call_args.args[0][-1]["content"])
+        self.assertTrue(data["validation"]["ok"])
+
     def test_project_lifecycle_and_ownership(self):
         from app import runner, workflow
 
@@ -123,7 +145,10 @@ class ApiContractTest(unittest.TestCase):
                 {
                     "title": "Fixture",
                     "summary": "Done",
-                    "files": [{"path": "README.md", "content": "source bytes"}],
+                    "files": [
+                        {"path": "README.md", "content": "source bytes"},
+                        {"path": "Dockerfile", "content": "FROM scratch"},
+                    ],
                 }
             )
 
@@ -156,7 +181,7 @@ class ApiContractTest(unittest.TestCase):
             self.assertEqual(archive.read(root + "README.md"), b"source bytes")
             manifest = json.loads(archive.read(root + "DEVFORGE_MANIFEST.json"))
             self.assertEqual(manifest["project"]["stack"], "Python")
-            self.assertEqual(manifest["files"][0]["path"], "README.md")
+            self.assertIn("README.md", [f["path"] for f in manifest["files"]])
         self.assertEqual(
             self.client.get(path + "/download", headers=other).status_code, 404
         )

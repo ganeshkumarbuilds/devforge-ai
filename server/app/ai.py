@@ -133,7 +133,18 @@ def parse_json_payload(raw):
             raise ValueError("Model response contained invalid JSON") from exc
 
 
-def deltas(messages, model=None, json_mode=False):
+class InterruptedGeneration(RuntimeError):
+    """A partial agent response must be discarded before retrying."""
+
+
+def deltas(messages, model=None, json_mode=False, *, token_limit=None):
+    try:
+        yield from _stream(messages, model, json_mode, token_limit)
+    except (httpx.TransportError, json.JSONDecodeError) as exc:
+        raise InterruptedGeneration("Model stream interrupted or timed out") from exc
+
+
+def _stream(messages, model, json_mode, token_limit):
     if not status()["configured"]:
         raise RuntimeError("OpenRouter is not configured")
     headers = {"Authorization": "Bearer " + os.environ["OPENROUTER_API_KEY"]}
@@ -143,23 +154,26 @@ def deltas(messages, model=None, json_mode=False):
         "stream": True,
         "max_tokens": int(os.getenv("AGENT_MAX_TOKENS", "16384")),
     }
+    if token_limit:
+        payload["max_tokens"] = min(token_limit, payload["max_tokens"])
+        payload["reasoning"] = {"enabled": False}
     if json_mode:
         payload["response_format"] = {"type": "json_object"}
     with slots, httpx.Client(timeout=httpx.Timeout(180, connect=15)) as client:
-        for attempt in range(4):
+        started = time.monotonic()
+        for attempt in range(5):
             with client.stream(
                 "POST",
                 "https://openrouter.ai/api/v1/chat/completions",
                 json=payload,
                 headers=headers,
             ) as res:
-                if res.status_code in (429, 529) and attempt < 3:
+                if res.status_code in (429, 500, 502, 503, 504, 529) and attempt < 3:
                     time.sleep(2**attempt)
                     continue
-                # Free-router providers do not all implement response_format.
-                # Keep the prompt-level JSON contract instead of failing the
-                # agent if a provider rejects that optional API feature.
-                if res.status_code == 400 and json_mode and "response_format" in payload:
+                # Some providers require reasoning or lack structured output support.
+                if res.status_code in (400, 404, 422) and json_mode:
+                    payload.pop("reasoning", None)
                     payload.pop("response_format", None)
                     json_mode = False
                     continue
@@ -168,6 +182,8 @@ def deltas(messages, model=None, json_mode=False):
                         f"Model provider returned HTTP {res.status_code}"
                     )
                 for line in res.iter_lines():
+                    if token_limit and time.monotonic() - started > 300:
+                        raise InterruptedGeneration("Agent stream exceeded five minutes")
                     if not line.startswith("data:"):
                         continue
                     raw = line[5:].strip()
@@ -176,11 +192,13 @@ def deltas(messages, model=None, json_mode=False):
                     if raw:
                         chunk = json.loads(raw)
                         if chunk.get("error"):
-                            raise RuntimeError(
+                            raise InterruptedGeneration(
                                 "The model provider interrupted the response"
                             )
                         for choice in chunk.get("choices", []):
-                            text = choice.get("delta", {}).get("content")
+                            if choice.get("finish_reason") == "length":
+                                raise InterruptedGeneration("Model reached its output limit")
+                            text = (choice.get("delta") or {}).get("content")
                             if text:
                                 yield text
                 return

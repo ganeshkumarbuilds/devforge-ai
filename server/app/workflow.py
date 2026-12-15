@@ -8,7 +8,7 @@ from fastapi.encoders import jsonable_encoder
 from psycopg.types.json import Jsonb
 
 from . import analyzer, runner
-from .ai import deltas, parse_json_payload, status
+from .ai import InterruptedGeneration, deltas, parse_json_payload, status
 from .db import database, insert, now
 
 ROLES = [
@@ -154,41 +154,54 @@ def parse_agent_result(raw):
     return result
 
 
-def run_agent(messages, on_delta=None, on_retry=None, model=None):
+TOKEN_LIMITS = {
+    "product-manager": 2048,
+    "architect": 3072,
+    "database-engineer": 5000,
+    "qa-engineer": 6000,
+    "documentation-engineer": 3000,
+    "deployment-engineer": 4000,
+}
+
+
+def run_agent(messages, on_delta=None, on_retry=None, model=None, *, role=None, required=None):
     max_attempts = max(2, min(4, int(os.getenv("AGENT_FORMAT_MAX_ATTEMPTS", "3"))))
-    latest_error = None
+    options = {"token_limit": TOKEN_LIMITS.get(role, 16384)} if role else {}
     for attempt in range(max_attempts):
         chunks = []
-        for delta in deltas(messages, model=model, json_mode=attempt > 0):
-            chunks.append(delta)
-            if on_delta:
-                on_delta(delta, attempt)
-        raw = "".join(chunks).strip()
         try:
-            return parse_agent_result(raw)
-        except ValueError as exc:
-            latest_error = exc
+            for delta in deltas(messages, model=model, json_mode=bool(role or attempt), **options):
+                chunks.append(delta)
+                if on_delta:
+                    on_delta(delta, attempt)
+            result = parse_agent_result("".join(chunks))
+            paths = {normalize_ai_path(f["path"]) for f in result["files"] if f["content"].strip()}
+            if required and required not in paths:
+                raise ValueError(f"Missing nonempty {required}")
+            return result
+        except (ValueError, InterruptedGeneration) as exc:
+            latest_error = str(exc)
+            if role and "output limit" in latest_error:
+                options["token_limit"] *= 2
             if attempt + 1 >= max_attempts:
                 break
             if on_retry:
-                on_retry(attempt + 1, str(exc), raw)
+                on_retry(attempt + 1, latest_error, "".join(chunks))
             messages = [
                 *messages,
                 {
                     "role": "user",
-                    "content": "Your previous response was not a valid agent result. Return a complete "
-                    "replacement now. JSON mode is enabled. Return exactly one JSON object "
-                    'with a "summary" string, a "title" string, and a "files" array of '
-                    'objects containing "path" and "content" strings. Do not use markdown, '
-                    "comments outside JSON, or incomplete file content.",
+                    "content": f"Your previous response was not a valid agent result: {latest_error}. "
+                    "Return a shorter complete replacement. Only include essential changed files. "
+                    'Return one JSON object with summary, title and files (path and content strings).',
                 },
             ]
     raise ValueError(
-        f"Agent response could not be parsed after {max_attempts} attempts: {latest_error}"
+        f"Agent failed after {max_attempts} attempts: {latest_error}"
     )
 
 
-def context_files(files, role):
+def context_files(files, role, error=None):
     """Keep agent prompts below a reliable model context size."""
     prefixes = {
         "database-engineer": ("database/", "db/", "prisma/", "schema"),
@@ -199,13 +212,20 @@ def context_files(files, role):
         "deployment-engineer": (),
     }
     wanted = prefixes.get(role, ())
-    ordered = sorted(files.items(), key=lambda item: item[0])
-    if wanted:
-        relevant = [item for item in ordered if item[0].lower().startswith(wanted)]
-        remaining = [item for item in ordered if item not in relevant]
-        ordered = relevant + remaining
-    limit = 18 if role == "qa-engineer" else 12
-    return {path: content[:2800] for path, content in ordered[:limit]}
+    manifests = {"dockerfile", "package.json", "requirements.txt", "pyproject.toml",
+                 "pom.xml", "go.mod", "main.py", "server.js", "vite.config.js", "nginx.conf"}
+
+    def priority(path):
+        lower = path.lower()
+        if error and path in error:
+            return -1
+        if PurePosixPath(lower).name in manifests:
+            return 0
+        return 1 if lower.startswith(wanted) else 2
+
+    limit = {"qa-engineer": 16, "documentation-engineer": 6, "deployment-engineer": 10}.get(role, 12)
+    ordered = sorted(files, key=lambda path: (priority(path), path))
+    return {path: files[path][:2800] for path in ordered[:limit]}
 
 
 def validate(pid):
@@ -308,7 +328,12 @@ def generate(pid, repair=None, retries=None, model=None, blueprint=None):
             "deployment": "deployment-engineer",
             "database": "database-engineer",
         }
-        for idx, (role, title, task) in enumerate(ROLES):
+        roles = ROLES
+        if repair and repair.get("automatic"):
+            roles = [("qa-engineer", "Build repair",
+                      "Fix the reported validation error. Change only affected files, including "
+                      "the root Dockerfile if needed. Serve HTTP 200 at / on 0.0.0.0:8080.")]
+        for role, title, task in roles:
             if (
                 repair
                 and repair["area"] in selected
@@ -336,6 +361,8 @@ def generate(pid, repair=None, retries=None, model=None, blueprint=None):
                     role,
                     aid=agent_id,
                 )
+            if role in ("product-manager", "architect"):
+                task += " Put the concise plan and API contracts in summary. Return files: []."
             spec = {
                 "request": project["description"],
                 "stack": project["stack"],
@@ -343,7 +370,7 @@ def generate(pid, repair=None, retries=None, model=None, blueprint=None):
                 "priorDecisions": summaries,
                 "validationError": project.get("validationError"),
                 "existingPaths": list(files),
-                "source": context_files(files, role),
+                "source": context_files(files, role, project.get("validationError")),
                 "fileContract": contract,
             }
             if blueprint and isinstance(blueprint, dict):
@@ -352,35 +379,35 @@ def generate(pid, repair=None, retries=None, model=None, blueprint=None):
                 {
                     "role": "system",
                     "content": task
-                    + ' Return only JSON {"summary":"...", "title":"...", "files":[{"path":"relative/path","content":"full file text"}]}. Planning roles may return an empty file list. Respect fileContract exactly, preserve compatible existing files, and return complete content only for files you own or change. The deployment role must create a root Dockerfile. Do not wrap the JSON in markdown.',
+                    + ' Return only JSON {"summary":"...", "title":"...", "files":[{"path":"relative/path","content":"full file text"}]}. Planning roles may return an empty file list. Respect fileContract exactly, preserve compatible existing files, and return complete content only for files you own or change. Keep the summary under 1200 characters. Do not wrap the JSON in markdown.',
                 },
                 {"role": "user", "content": json.dumps(spec)},
             ]
             last = monotonic()
             size = 0
             progress_attempt = 0
-            progress_chunks = []
+            progress_tail = ""
 
             def save_progress(delta, attempt):
-                nonlocal last, size, progress_attempt
+                nonlocal last, size, progress_attempt, progress_tail
                 if attempt != progress_attempt:
                     progress_attempt = attempt
-                    progress_chunks.clear()
+                    progress_tail = ""
                     size = 0
                     with database() as conn:
                         conn.execute(
                             'UPDATE "AgentRun" SET status=\'running\',"updatedAt"=now() WHERE id=%s',
                             (agent_id,),
                         )
-                progress_chunks.append(delta)
+                progress_tail = (progress_tail + delta)[-2000:]
                 size += len(delta)
-                if monotonic() - last >= 1:
+                if monotonic() - last >= 3:
                     with database() as conn:
                         conn.execute(
                             'UPDATE "AgentRun" SET progress=%s,output=%s,"updatedAt"=now() WHERE id=%s',
                             (
                                 min(90, 10 + size // 180),
-                                "".join(progress_chunks)[-2000:],
+                                progress_tail,
                                 agent_id,
                             ),
                         )
@@ -388,8 +415,8 @@ def generate(pid, repair=None, retries=None, model=None, blueprint=None):
 
             def save_format_retry(attempt, error, raw):
                 detail = (
-                    f"Response format recovery {attempt + 1}: {error}. "
-                    "Requesting structured JSON again."
+                    f"Agent retry {attempt + 1}: {error}. "
+                    "Requesting a shorter structured response."
                 )
                 with database() as conn:
                     conn.execute(
@@ -398,7 +425,11 @@ def generate(pid, repair=None, retries=None, model=None, blueprint=None):
                     )
                     log(conn, pid, detail, role, "warn", agent_id)
 
-            result = run_agent(messages, save_progress, save_format_retry, model=role_model)
+            required = {"deployment-engineer": "Dockerfile", "documentation-engineer": "README.md"}.get(role)
+            result = run_agent(
+                messages, save_progress, save_format_retry, model=role_model, role=role,
+                required=required if not files.get(required, "").strip() else None,
+            )
             summary = str(result.get("summary", ""))[:3000]
             with database() as conn:
                 for f in result.get("files", []):
@@ -416,7 +447,7 @@ def generate(pid, repair=None, retries=None, model=None, blueprint=None):
                         continue
                     save_file(conn, pid, normalized, f["content"])
                     files[normalized] = f["content"]
-                if idx == 0 and result.get("title"):
+                if role == "product-manager" and result.get("title"):
                     conn.execute(
                         'UPDATE "Project" SET title=%s WHERE id=%s',
                         (str(result["title"])[:80], pid),
@@ -433,7 +464,7 @@ def generate(pid, repair=None, retries=None, model=None, blueprint=None):
                     "success",
                     agent_id,
                 )
-            summaries.append(summary)
+            summaries.append(summary[:1200])
             agent_id = None
         with database() as conn:
             snapshot(conn, project, model=base_model)
@@ -458,6 +489,7 @@ def generate(pid, repair=None, retries=None, model=None, blueprint=None):
                 marker in message.lower()
                 for marker in (
                     "runner unavailable",
+                    "timed out after",
                     "docker daemon",
                     "docker api",
                     "docker_engine",
@@ -481,6 +513,7 @@ def generate(pid, repair=None, retries=None, model=None, blueprint=None):
                     status="running",
                     updatedAt=now(),
                 )
+            next_repair["automatic"] = True
             generate(pid, next_repair, retries - 1, model=model)
     except Exception as exc:
         error = (

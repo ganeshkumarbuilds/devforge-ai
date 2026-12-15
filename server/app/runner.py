@@ -32,12 +32,23 @@ def docker(*args, timeout=60):
             errors="replace",
             timeout=timeout,
         )
-    except (FileNotFoundError, subprocess.TimeoutExpired) as exc:
-        raise RuntimeError("Docker runner unavailable or timed out") from exc
+    except FileNotFoundError as exc:
+        raise RuntimeError("Docker runner unavailable: install Docker CLI on the API worker") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(f"Docker {args[0]} timed out after {timeout}s on the API worker") from exc
     if proc.returncode:
-        raise RuntimeError(
-            (proc.stderr or proc.stdout or "Docker runner failed")[-3500:]
-        )
+        if any(marker in proc.stderr.lower() for marker in (
+            "docker_engine", "dockerdesktoplinuxengine", "docker.sock",
+            "cannot connect to the docker daemon", "failed to connect to the docker api",
+        )):
+            raise RuntimeError("Docker runner unavailable: start the Docker engine on the API worker and retry validation")
+        detail = proc.stderr or proc.stdout or "Docker runner failed"
+        # Buildx may append several KB of Go stack traces after the actual error.
+        if args[0] == "build":
+            end = detail.rfind("ERROR: failed to build")
+            if end >= 0:
+                detail = detail[:end] + detail[end:].splitlines()[0]
+        raise RuntimeError(detail[-3500:])
     return proc.stdout.strip()
 
 

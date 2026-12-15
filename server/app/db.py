@@ -36,8 +36,9 @@ def open_db():
         min_size=0,
         max_size=12,
         configure=configure,
-        timeout=5,
-        kwargs={"row_factory": dict_row, "connect_timeout": 5},
+        timeout=30,
+        check=ConnectionPool.check_connection,
+        kwargs={"row_factory": dict_row, "connect_timeout": 15},
     )
 
 

@@ -34,6 +34,49 @@ class AgentResponseTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "path and content"):
             workflow.parse_agent_result('{"files":[{"path":"index.html"}]}')
 
+    def test_interrupted_output_is_discarded_and_missing_dockerfile_retried(self):
+        def interrupted():
+            yield '{"files":'
+            raise workflow.InterruptedGeneration("connection lost")
+
+        result = {"files": [{"path": "./Dockerfile", "content": "FROM scratch"}]}
+        replies = [interrupted(), iter(['{"files":[]}']), iter([json.dumps(result)])]
+        with patch.dict(workflow.os.environ, AGENT_FORMAT_MAX_ATTEMPTS="3"), patch.object(
+            workflow, "deltas", side_effect=replies
+        ) as model:
+            self.assertEqual(
+                workflow.run_agent([], role="deployment-engineer", required="Dockerfile"),
+                result,
+            )
+        self.assertTrue(model.call_args_list[0].kwargs["json_mode"])
+        self.assertIn("Missing nonempty Dockerfile", model.call_args.args[0][-1]["content"])
+
+    def test_docker_build_keeps_diagnostic_before_long_stack_trace(self):
+        with patch.object(workflow.runner.subprocess, "run") as run:
+            run.return_value.returncode = 1
+            run.return_value.stderr = (
+                "No matching distribution found for uicorn\n"
+                "ERROR: failed to build: exit code 1\n" + "stack trace" * 500
+            )
+            with self.assertRaisesRegex(RuntimeError, "No matching distribution"):
+                workflow.runner.docker("build", ".")
+
+    def test_planner_expands_budget_only_after_truncation(self):
+        replies = [workflow.InterruptedGeneration("Model reached its output limit"),
+                   iter(['{"summary":"Plan","files":[]}'])]
+        with patch.object(workflow, "deltas", side_effect=replies) as model:
+            workflow.run_agent([], role="architect")
+        first, second = model.call_args_list
+        self.assertGreater(second.kwargs["token_limit"], first.kwargs["token_limit"])
+
+    def test_deployment_sees_manifests_and_failing_file_before_components(self):
+        files = {f"client/src/{i}.jsx": "component" for i in range(30)}
+        files["server/requirements.txt"] = "fastapi"
+        files["server/routes.py"] = "routes"
+        context = workflow.context_files(files, "deployment-engineer", "server/routes.py:5")
+        self.assertIn("server/requirements.txt", context)
+        self.assertIn("server/routes.py", context)
+
     def test_retries_invalid_response_once(self):
         result = {"summary": "Created a page", "title": "Sample", "files": []}
         responses = [
