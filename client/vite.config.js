@@ -15,5 +15,12 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     sourcemap: false,
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          'editor-core': ['@codemirror/view', '@codemirror/state', '@codemirror/language'],
+        },
+      },
+    },
   },
 });

@@ -119,6 +119,7 @@ def analyze_architecture(files: list[dict]) -> dict:
     seen_edges = set()
     endpoints = []
     models = []
+    relationships = []
     layer_counts = {layer: 0 for layer in LAYER_ORDER}
     total_lines = 0
 
@@ -164,6 +165,11 @@ def analyze_architecture(files: list[dict]) -> dict:
                     models.append({"name": cls_name, "file": path, "kind": "Python Model", "fields": []})
 
         if lower.endswith(".sql"):
+            for statement in content.split(";"):
+                table_match = SQL_TABLE_RE.search(statement)
+                if table_match:
+                    for target in re.findall(r'(?i)\bREFERENCES\s+["`]?(\w+)', statement):
+                        relationships.append({"from": table_match[1], "to": target})
             for table, body in SQL_TABLE_RE.findall(content):
                 cols = [
                     col.strip().split()[0].strip('"`')
@@ -174,6 +180,8 @@ def analyze_architecture(files: list[dict]) -> dict:
                 models.append({"name": table, "file": path, "kind": "SQL Table", "fields": cols[:12]})
         elif lower.endswith(".prisma"):
             for name, body in PRISMA_MODEL_RE.findall(content):
+                for target in re.findall(r"(?m)^\s*\w+\s+(\w+)\??\s+@relation\(", body):
+                    relationships.append({"from": name, "to": target})
                 fields = [
                     line.strip().split()[0]
                     for line in body.splitlines()
@@ -195,6 +203,7 @@ def analyze_architecture(files: list[dict]) -> dict:
         )
 
     return {
+        "relationships": relationships[:100],
         "nodes": nodes,
         "edges": edges,
         "endpoints": endpoints[:80],

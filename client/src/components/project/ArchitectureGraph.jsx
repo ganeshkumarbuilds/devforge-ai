@@ -37,6 +37,8 @@ const METHOD_TONE = {
 
 export default function ArchitectureGraph({ projectId, onOpenFile }) {
   const toast = useToast();
+  const [memory, setMemory] = useState('');
+  const [saving, setSaving] = useState(false);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [selectedNodeId, setSelectedNodeId] = useState(null);
@@ -46,6 +48,7 @@ export default function ArchitectureGraph({ projectId, onOpenFile }) {
     try {
       const res = await projectsApi.architecture(projectId);
       setData(res);
+      setMemory(res.memory || '');
     } catch (err) {
       toast.error('Failed to analyze architecture', err.message);
     } finally {
@@ -125,9 +128,49 @@ export default function ArchitectureGraph({ projectId, onOpenFile }) {
   }
 
   const summary = data.summary || {};
+  const impacted = new Set([selectedNodeId]);
+  if (selectedNodeId) {
+    for (const path of impacted) {
+      for (const edge of data.edges) {
+        if (edge.target === path) impacted.add(edge.source);
+      }
+    }
+  }
+  impacted.delete(selectedNodeId);
+
+  async function saveDecisions() {
+    setSaving(true);
+    try {
+      const saved = await projectsApi.saveMemory(projectId, memory, data.memory);
+      setData(previous => ({ ...previous, memory: saved.memory }));
+      toast.success('Project decisions saved');
+    } catch (error) {
+      toast.error('Save failed', error.message);
+    } finally {
+      setSaving(false);
+    }
+  }
 
   return (
     <div className="space-y-6">
+      <section className="card-surface space-y-3 p-5">
+        <label htmlFor="decisions" className="font-semibold text-ink">Project decisions</label>
+        <textarea id="decisions" rows={3} maxLength={4000} className="w-full rounded-lg border border-line bg-canvas p-3 text-sm"
+          placeholder="Record API conventions, design choices and constraints for future AI edits."
+          value={memory} onChange={event => setMemory(event.target.value)} />
+        <Button size="sm" loading={saving} disabled={memory === data.memory} onClick={saveDecisions}>Save decisions</Button>
+      </section>
+      {selectedNode && <section className="card-surface space-y-2 p-5">
+        <h3 className="font-semibold">Change impact for {selectedNode.path}</h3>
+        <p className="text-sm text-muted">{impacted.size} direct or indirect importers detected</p>
+        {[...impacted].map(path => <button key={path} className="mr-3 text-sm underline" onClick={() => onOpenFile(path)}>{path}</button>)}
+      </section>}
+      {data.relationships?.length > 0 && <section className="card-surface space-y-3 p-5">
+        <h3 className="font-semibold">Database relationships</h3>
+        {data.relationships.map((edge, index) => <div key={index} className="flex items-center gap-3 text-sm">
+          <Badge tone="accent">{edge.from}</Badge><span>references &rarr;</span><Badge tone="amber">{edge.to}</Badge>
+        </div>)}
+      </section>}
       {/* KPI Strip */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
         {[

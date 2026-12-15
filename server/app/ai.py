@@ -17,7 +17,7 @@ catalog = json.loads(Path(__file__).with_name("tool_catalog.json").read_text("ut
 public_tools = [
     {k: v for k, v in item.items() if k != "systemPrompt"} for item in catalog["tools"]
 ]
-slots = BoundedSemaphore(max(1, int(os.getenv("OPENROUTER_MAX_CONCURRENCY", "1"))))
+slots = BoundedSemaphore(max(1, int(os.getenv("OPENROUTER_MAX_CONCURRENCY", "2"))))
 
 CURATED_MODELS = [
     {
@@ -177,6 +177,8 @@ def _stream(messages, model, json_mode, token_limit):
                     payload.pop("response_format", None)
                     json_mode = False
                     continue
+                if token_limit and res.status_code in (404, 429, 500, 502, 503, 504, 529):
+                    raise InterruptedGeneration(f"Provider unavailable (HTTP {res.status_code})")
                 if res.is_error:
                     raise RuntimeError(
                         f"Model provider returned HTTP {res.status_code}"

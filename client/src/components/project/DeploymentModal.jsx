@@ -1,3 +1,4 @@
+import ReleasePanel from './ReleasePanel';
 import { useEffect, useState } from 'react';
 import {
   Download,
@@ -21,7 +22,7 @@ const GROUPS = [
   { label: 'Env & scripts', pattern: /(\.env|scripts\/|DEPLOYMENT\.md)/ },
 ];
 
-export default function DeploymentModal({ projectId, open, onClose }) {
+export default function DeploymentModal({ projectId, open, onClose, source, validated }) {
   const toast = useToast();
   const [loading, setLoading] = useState(false);
   const [data, setData] = useState(null);
@@ -104,6 +105,7 @@ export default function DeploymentModal({ projectId, open, onClose }) {
         </>
       }
     >
+      {open && <ReleasePanel projectId={projectId} files={source} validated={validated} />}
       {loading ? (
         <p className="flex items-center gap-2 text-sm text-muted">
           <Loader2 className="h-4 w-4 animate-spin" /> Generating deployment configuration…

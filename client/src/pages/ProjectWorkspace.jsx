@@ -103,6 +103,7 @@ function ProjectView({ projectId }) {
   const [logs, setLogs] = useState([]);
   const lastLogIdRef = useRef(null);
 
+  const [selection, setSelection] = useState(null);
   const [tab, setTab] = useState('overview');
   const [selectedFile, setSelectedFile] = useState(null);
 
@@ -319,12 +320,13 @@ function ProjectView({ projectId }) {
     }
   };
 
-  const handleRebuild = async () => {
+  const handleRebuild = async (resume = false) => {
     if (isBuilding) return;
     setRebuilding(true);
     try {
-      await projectsApi.rebuild(projectId);
-      toast.success('Rebuild started', 'The pipeline is spinning up again.');
+      if (resume === true) await projectsApi.resume(projectId);
+      else await projectsApi.rebuild(projectId);
+      toast.success(resume === true ? 'Build resumed' : 'Rebuild started');
       setIsBuilding(true);
       setLogs([]);
       lastLogIdRef.current = null;
@@ -340,9 +342,9 @@ function ProjectView({ projectId }) {
     load();
   };
 
-  const handleSaveFile = async (path, content) => {
+  const handleSaveFile = async (path, content, base) => {
     try {
-      await projectsApi.saveFile(projectId, path, content);
+      await projectsApi.saveFile(projectId, path, content, base);
       toast.success('File saved', path);
       await load();
       setSelectedFile({ path, content });
@@ -558,6 +560,11 @@ function ProjectView({ projectId }) {
         <section className="card-surface p-5">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h2 className="font-semibold text-ink">Latest validation run</h2>
+            {validation.latestRun.steps.some(step => step.name === 'Source syntax and manifests') && (
+              <span className="text-sm font-medium text-ink">
+                Quality checks {validation.latestRun.steps.filter(step => step.status === 'passed').length * 20}% &middot; {validation.latestRun.steps.filter(step => step.status === 'passed').length}/5 passed
+              </span>
+            )}
             <span className="text-xs text-muted">Attempt {validation.latestRun.attempt} &middot; {formatDateTime(validation.latestRun.completedAt)}</span>
           </div>
           <ol className="mt-3 divide-y divide-line">
@@ -659,8 +666,9 @@ function ProjectView({ projectId }) {
             <p className="mt-1 text-sm break-words text-rose-800/80">
               {project.error || 'The AI pipeline could not generate this project.'}
             </p>
-            <p className="mt-1 text-xs text-rose-800/60">Open the Console tab for the full build log, then try Rebuilding.</p>
+            <p className="mt-1 text-xs text-rose-800/60">{project.buildPlan ? 'Resume from the last completed agent or rebuild from scratch.' : 'Open Console for the full build log.'}</p>
           </div>
+          {project.buildPlan && <Button size="sm" onClick={() => handleRebuild(true)} loading={rebuilding}>Resume</Button>}
           <Button variant="danger" size="sm" onClick={handleRebuild} loading={rebuilding}>
             <RefreshCw className="h-4 w-4" /> Rebuild
           </Button>
@@ -766,6 +774,16 @@ function ProjectView({ projectId }) {
           {tab === 'overview' && (
             <div className="grid gap-6 lg:grid-cols-5">
               <div className="space-y-6 lg:col-span-3">
+                {project.buildPlan?.roles && <div className="card-surface p-4 text-sm">
+                  <h3 className="mb-2 font-semibold">Build dependencies</h3>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {project.buildPlan.roles.slice(0, -2).map(role => <span key={role}
+                      className={agents.some(a => a.role === role && a.status === 'completed') ? 'text-emerald-800' : 'text-muted'}>
+                      {role.replaceAll('-', ' ')} &rarr;
+                    </span>)}
+                    <span>documentation + deployment</span>
+                  </div>
+                </div>}
                 <AgentPipeline agents={agents} />
               </div>
               <div className="space-y-6 lg:col-span-2">
@@ -780,7 +798,10 @@ function ProjectView({ projectId }) {
           )}
 
           {tab === 'preview' && (
-            <PreviewPanel projectId={projectId} />
+            <PreviewPanel projectId={projectId} files={files} onInspect={(path, element) => {
+              setSelection({ path, instruction: 'Change the ' + element.tag + ' element labelled "' + element.label + '": ' });
+              openFileFromGraph(path);
+            }} />
           )}
 
           {tab === 'files' && (
@@ -789,7 +810,7 @@ function ProjectView({ projectId }) {
                 <FileExplorer
                   fileTree={fileTree}
                   selectedPath={selectedFileObj?.path}
-                  onSelect={setSelectedFile}
+                  onSelect={file => { setSelection(null); setSelectedFile(file); }}
                   fileCount={files.length}
                   canEdit={!isBuilding && !isRecovering && !validationRunning}
                   onCreateFile={handleCreateFile}
@@ -799,7 +820,9 @@ function ProjectView({ projectId }) {
               <div className="min-w-0 overflow-hidden bg-surface/40">
                 <FileViewer
                   projectId={projectId}
+                  key={selectedFileObj?.path}
                   file={selectedFileObj}
+                  initialInstruction={selection?.path === selectedFileObj?.path ? selection.instruction : ''}
                   canEdit={!isBuilding && !isRecovering && !validationRunning}
                   onSave={handleSaveFile}
                 />
@@ -847,6 +870,8 @@ function ProjectView({ projectId }) {
       <DeploymentModal
         projectId={projectId}
         title={project.title}
+        source={files}
+        validated={project.validated}
         open={deployOpen}
         onClose={() => setDeployOpen(false)}
       />

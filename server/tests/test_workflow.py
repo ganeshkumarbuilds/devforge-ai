@@ -61,6 +61,27 @@ class AgentResponseTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "No matching distribution"):
                 workflow.runner.docker("build", ".")
 
+    def test_python_test_packaging_is_idempotent(self):
+        files = {
+            "Dockerfile": "FROM python:3.11-slim\nCOPY app ./app",
+            "tests/test_api.py": "def test_example(): pass",
+            "devforge.tests.json": '{"unit":["python","-m","pytest","tests.test_api"]}',
+        }
+        files.update(workflow.align_test_files(files))
+        self.assertIn("COPY tests/ ./tests/", files["Dockerfile"])
+        self.assertIn("tests/test_api.py", files["devforge.tests.json"])
+        self.assertEqual(workflow.align_test_files(files), {})
+
+    def test_scope_and_validation(self):
+        roles = workflow.planned_roles({"stack": "React", "description": "Frontend only"})
+        self.assertNotIn("backend-engineer", roles)
+        self.assertNotIn("database-engineer", roles)
+        with self.assertRaisesRegex(ValueError, "main.py"):
+            workflow.check_source([{"path": "main.py", "content": "def (:"}])
+        self.assertEqual(workflow.repair_role("main.py: syntax error"), "backend-engineer")
+        checks = dict(workflow.validation_checks("test", []))
+        self.assertEqual(checks["Unit tests"](), "skipped")
+
     def test_planner_expands_budget_only_after_truncation(self):
         replies = [workflow.InterruptedGeneration("Model reached its output limit"),
                    iter(['{"summary":"Plan","files":[]}'])]

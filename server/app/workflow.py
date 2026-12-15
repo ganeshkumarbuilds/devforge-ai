@@ -1,3 +1,6 @@
+from concurrent.futures import ThreadPoolExecutor
+import re
+import ast
 import json
 import os
 from pathlib import PurePosixPath
@@ -40,7 +43,7 @@ ROLES = [
     (
         "qa-engineer",
         "QA Engineer",
-        "Review the implementation, fix integration defects and write runnable tests.",
+        "Review the implementation, fix integration defects and write runnable unit and integration tests. Add root devforge.tests.json with unit and integration keys, each an argv array executable offline in the final Docker image, for example {\"unit\":[\"python\",\"-m\",\"unittest\",\"tests.test_unit\"]}.",
     ),
     (
         "documentation-engineer",
@@ -50,7 +53,7 @@ ROLES = [
     (
         "deployment-engineer",
         "Deployment Engineer",
-        "Provide a root Dockerfile that builds and tests the project and serves the full application on port 8080. The root URL must return HTTP 200.",
+        "Provide a root Dockerfile that builds and tests the project and serves the full application on port 8080. The root URL must return HTTP 200. Include test files and all dependencies for devforge.tests.json in the final image.",
     ),
 ]
 
@@ -181,6 +184,10 @@ def run_agent(messages, on_delta=None, on_retry=None, model=None, *, role=None, 
             return result
         except (ValueError, InterruptedGeneration) as exc:
             latest_error = str(exc)
+            fallback = os.getenv("OPENROUTER_FALLBACK_MODEL", "openrouter/free").strip()
+            if role and isinstance(exc, InterruptedGeneration) and fallback and fallback != model:
+                model = fallback
+                latest_error += f". Switching to {model}"
             if role and "output limit" in latest_error:
                 options["token_limit"] *= 2
             if attempt + 1 >= max_attempts:
@@ -212,7 +219,7 @@ def context_files(files, role, error=None):
         "deployment-engineer": (),
     }
     wanted = prefixes.get(role, ())
-    manifests = {"dockerfile", "package.json", "requirements.txt", "pyproject.toml",
+    manifests = {"dockerfile", "devforge.tests.json", "package.json", "requirements.txt", "pyproject.toml",
                  "pom.xml", "go.mod", "main.py", "server.js", "vite.config.js", "nginx.conf"}
 
     def priority(path):
@@ -226,6 +233,77 @@ def context_files(files, role, error=None):
     limit = {"qa-engineer": 16, "documentation-engineer": 6, "deployment-engineer": 10}.get(role, 12)
     ordered = sorted(files, key=lambda path: (priority(path), path))
     return {path: files[path][:2800] for path in ordered[:limit]}
+
+
+def check_source(files):
+    for file in files:
+        path, content = file["path"], file["content"]
+        try:
+            if path.endswith(".py"):
+                ast.parse(content, filename=path)
+            elif PurePosixPath(path).name in ("package.json", "devforge.tests.json"):
+                value = json.loads(content)
+                if not isinstance(value, dict):
+                    raise ValueError("Expected a JSON object")
+        except (SyntaxError, ValueError) as exc:
+            raise ValueError(f"{path}: {exc}") from exc
+
+
+def align_test_files(files):
+    """Resolve Python test paths against the generated source before packaging."""
+    manifest = files.get("devforge.tests.json")
+    if not manifest or not any(p.startswith("tests/") and p.endswith(".py") for p in files):
+        return {}
+    try:
+        suites = json.loads(manifest)
+    except ValueError:
+        return {}
+    if not isinstance(suites, dict):
+        return {}
+    changes = {}
+    for key in ("unit", "integration"):
+        args = suites.get(key)
+        if not isinstance(args, list) or "pytest" not in args:
+            continue
+        for index, arg in enumerate(args):
+            if isinstance(arg, str) and arg.startswith("tests."):
+                target = arg.replace(".", "/") + ".py"
+                if target in files:
+                    args[index] = target
+                    changes["devforge.tests.json"] = json.dumps(suites, indent=2) + "\n"
+    dockerfile = files.get("Dockerfile", "")
+    if (re.search(r"(?im)^FROM\s+python:", dockerfile)
+            and len(re.findall(r"(?im)^FROM\s+", dockerfile)) == 1
+            and not re.search(r"(?im)^(COPY|ADD)\s+(?:\./)?(?:tests/?|\./?)\s", dockerfile)):
+        changes["Dockerfile"] = dockerfile.rstrip() + "\nCOPY tests/ ./tests/\n"
+    return changes
+
+
+def validation_checks(pid, files):
+    yield "Source syntax and manifests", lambda: check_source(files)
+    yield "Isolated image build", lambda: runner.build(pid, files)
+    manifest = next((f["content"] for f in files if f["path"] == "devforge.tests.json"), "{}")
+    for suite in ("unit", "integration"):
+        def run_suite(key=suite):
+            command = json.loads(manifest).get(key)
+            if command is None:
+                return "skipped"
+            runner.test_command(pid, command)
+        yield suite.title() + " tests", run_suite
+    yield "Application startup and HTTP check", lambda: runner.restart(pid)
+
+
+def repair_role(message):
+    lower = message.lower()
+    if "no module named 'tests'" in lower or "not importable: 'tests'" in lower:
+        return "deployment-engineer"
+    if any(x in lower for x in ("npm err", "vite", ".tsx", ".jsx", "client/src/")):
+        return "frontend-engineer"
+    if any(x in lower for x in ("requirements.txt", ".py", "pip install", "distribution found")):
+        return "backend-engineer"
+    if "dockerfile" in lower or "port 8080" in lower:
+        return "deployment-engineer"
+    return "qa-engineer"
 
 
 def validate(pid):
@@ -244,32 +322,31 @@ def validate(pid):
         )
     error = None
     steps = []
-    for name, action in [
-        ("Isolated image build", lambda: runner.build(pid, files)),
-        ("Application startup and HTTP check", lambda: runner.restart(pid)),
-    ]:
+    for name, action in validation_checks(pid, files):
+        skipped = False
         started = monotonic()
         try:
-            action()
+            skipped = action() == "skipped"
         except Exception as exc:
-            error = str(exc)[:3500]
+            error = (name + ": " + (str(exc) or type(exc).__name__))[:3500]
+        detail = error or ("No command configured in devforge.tests.json" if skipped else "Passed")
         with database() as conn:
             step = insert(
                 conn,
                 "ValidationStep",
                 runId=run["id"],
                 name=name,
-                status="failed" if error else "passed",
-                message=error or "Passed",
+                status="failed" if error else "skipped" if skipped else "passed",
+                message=detail,
                 durationMs=round((monotonic() - started) * 1000),
             )
             steps.append(step)
             log(
                 conn,
                 pid,
-                error or name + " passed",
+                name + ": " + detail,
                 "validator",
-                "error" if error else "success",
+                "error" if error else "info" if skipped else "success",
             )
         if error:
             break
@@ -305,10 +382,21 @@ def resolve_role_model(settings, role, override=None):
     return status()["model"]
 
 
+def planned_roles(project):
+    scope = (project["stack"] + " " + project["description"]).lower()
+    skip = set()
+    if any(t in scope for t in ("frontend only", "frontend-only", "static site", "static landing page")):
+        skip.update(("database-engineer", "backend-engineer"))
+    elif any(t in scope for t in ("backend only", "backend-only", "api only", "api-only")):
+        skip.add("frontend-engineer")
+    if "no database" in scope or "no db" in scope:
+        skip.add("database-engineer")
+    return [role for role, _, _ in ROLES if role not in skip]
+
+
 def generate(pid, repair=None, retries=None, model=None, blueprint=None):
     if retries is None:
         retries = max(0, int(os.getenv("VALIDATION_AUTO_REPAIR_MAX_RETRIES", "2")))
-    agent_id = None
     try:
         with database() as conn:
             project = conn.execute(
@@ -330,143 +418,194 @@ def generate(pid, repair=None, retries=None, model=None, blueprint=None):
         }
         roles = ROLES
         if repair and repair.get("automatic"):
-            roles = [("qa-engineer", "Build repair",
-                      "Fix the reported validation error. Change only affected files, including "
+            roles = [(repair_role(project.get("validationError") or ""), "Build repair",
+                      "Fix the reported validation error. Preserve all existing test assertions and expected behavior. Change only affected files, including "
                       "the root Dockerfile if needed. Serve HTTP 200 at / on 0.0.0.0:8080.")]
-        for role, title, task in roles:
-            if (
-                repair
-                and repair["area"] in selected
-                and role != selected[repair["area"]]
-            ):
-                continue
-            role_model = resolve_role_model(user_settings, role, model)
+        if repair and repair["area"] in selected:
+            roles = [item for item in roles if item[0] == selected[repair["area"]]]
+        elif not repair:
+            plan = project.get("buildPlan")
             with database() as conn:
-                row = insert(
-                    conn,
-                    "AgentRun",
-                    projectId=pid,
-                    role=role,
-                    displayName=title,
-                    status="running",
-                    progress=5,
-                    startedAt=now(),
-                    updatedAt=now(),
-                )
-                agent_id = row["id"]
-                log(
-                    conn,
-                    pid,
-                    f"{title} started ({role_model})",
-                    role,
-                    aid=agent_id,
-                )
-            if role in ("product-manager", "architect"):
-                task += " Put the concise plan and API contracts in summary. Return files: []."
-            spec = {
-                "request": project["description"],
-                "stack": project["stack"],
-                "preferredAppTheme": user_settings.get("theme", "light"),
-                "priorDecisions": summaries,
-                "validationError": project.get("validationError"),
-                "existingPaths": list(files),
-                "source": context_files(files, role, project.get("validationError")),
-                "fileContract": contract,
-            }
-            if blueprint and isinstance(blueprint, dict):
-                spec["blueprint"] = blueprint
-            messages = [
-                {
-                    "role": "system",
-                    "content": task
-                    + ' Return only JSON {"summary":"...", "title":"...", "files":[{"path":"relative/path","content":"full file text"}]}. Planning roles may return an empty file list. Respect fileContract exactly, preserve compatible existing files, and return complete content only for files you own or change. Keep the summary under 1200 characters. Do not wrap the JSON in markdown.',
-                },
-                {"role": "user", "content": json.dumps(spec)},
-            ]
-            last = monotonic()
-            size = 0
-            progress_attempt = 0
-            progress_tail = ""
+                if not plan:
+                    plan = {"model": model, "blueprint": blueprint, "roles": planned_roles(project)}
+                    conn.execute('UPDATE "Project" SET "buildPlan"=%s WHERE id=%s', (Jsonb(plan), pid))
+                done = conn.execute(
+                    """SELECT role,output FROM "AgentRun" WHERE "projectId"=%s
+                       AND status='completed' ORDER BY "createdAt" """, (pid,)
+                ).fetchall()
+            blueprint = plan["blueprint"]
+            summaries.extend((r["output"] or "")[:1200] for r in done)
+            completed = {r["role"] for r in done}
+            roles = [r for r in roles if r[0] in plan["roles"] and r[0] not in completed]
 
-            def save_progress(delta, attempt):
-                nonlocal last, size, progress_attempt, progress_tail
-                if attempt != progress_attempt:
-                    progress_attempt = attempt
-                    progress_tail = ""
-                    size = 0
-                    with database() as conn:
-                        conn.execute(
-                            'UPDATE "AgentRun" SET status=\'running\',"updatedAt"=now() WHERE id=%s',
-                            (agent_id,),
-                        )
-                progress_tail = (progress_tail + delta)[-2000:]
-                size += len(delta)
-                if monotonic() - last >= 3:
-                    with database() as conn:
-                        conn.execute(
-                            'UPDATE "AgentRun" SET progress=%s,output=%s,"updatedAt"=now() WHERE id=%s',
-                            (
-                                min(90, 10 + size // 180),
-                                progress_tail,
-                                agent_id,
-                            ),
-                        )
-                    last = monotonic()
-
-            def save_format_retry(attempt, error, raw):
-                detail = (
-                    f"Agent retry {attempt + 1}: {error}. "
-                    "Requesting a shorter structured response."
-                )
-                with database() as conn:
-                    conn.execute(
-                        'UPDATE "AgentRun" SET status=\'queued\',progress=%s,output=%s,"updatedAt"=now() WHERE id=%s',
-                        (min(95, 20 + attempt * 25), detail, agent_id),
-                    )
-                    log(conn, pid, detail, role, "warn", agent_id)
-
-            required = {"deployment-engineer": "Dockerfile", "documentation-engineer": "README.md"}.get(role)
-            result = run_agent(
-                messages, save_progress, save_format_retry, model=role_model, role=role,
-                required=required if not files.get(required, "").strip() else None,
-            )
-            summary = str(result.get("summary", ""))[:3000]
-            with database() as conn:
-                for f in result.get("files", []):
-                    try:
-                        normalized = normalize_ai_path(f["path"])
-                    except ValueError:
-                        log(
-                            conn,
-                            pid,
-                            f"Skipped invalid generated path: {f['path'][:120]}",
-                            role,
-                            "warn",
-                            agent_id,
-                        )
-                        continue
-                    save_file(conn, pid, normalized, f["content"])
-                    files[normalized] = f["content"]
-                if role == "product-manager" and result.get("title"):
-                    conn.execute(
-                        'UPDATE "Project" SET title=%s WHERE id=%s',
-                        (str(result["title"])[:80], pid),
-                    )
-                conn.execute(
-                    'UPDATE "AgentRun" SET status=\'completed\',progress=100,output=%s,"completedAt"=now(),"updatedAt"=now() WHERE id=%s',
-                    (summary, agent_id),
-                )
-                log(
-                    conn,
-                    pid,
-                    summary or title + " completed",
-                    role,
-                    "success",
-                    agent_id,
-                )
-            summaries.append(summary[:1200])
+        def execute_role(item):
+            role, title, task = item
             agent_id = None
+            try:
+                role_model = resolve_role_model(user_settings, role, model)
+                with database() as conn:
+                    row = insert(
+                        conn,
+                        "AgentRun",
+                        projectId=pid,
+                        role=role,
+                        displayName=title,
+                        status="running",
+                        progress=5,
+                        startedAt=now(),
+                        updatedAt=now(),
+                    )
+                    agent_id = row["id"]
+                    log(
+                        conn,
+                        pid,
+                        f"{title} started ({role_model})",
+                        role,
+                        aid=agent_id,
+                    )
+                if role in ("product-manager", "architect"):
+                    task += " Put the concise plan and API contracts in summary. Return files: []."
+                if role == "documentation-engineer":
+                    task += " Only return README.md."
+                if role == "deployment-engineer":
+                    task += " Leave README.md to the documentation agent."
+                spec = {
+                    "request": project["description"],
+                    "stack": project["stack"],
+                    "projectDecisions": project.get("memory", ""),
+                    "preferredAppTheme": user_settings.get("theme", "light"),
+                    "priorDecisions": summaries,
+                    "validationError": project.get("validationError"),
+                    "existingPaths": list(files),
+                    "source": context_files(files, role, project.get("validationError")),
+                    "fileContract": contract,
+                }
+                if blueprint and isinstance(blueprint, dict):
+                    spec["blueprint"] = blueprint
+                messages = [
+                    {
+                        "role": "system",
+                        "content": task
+                        + ' Return only JSON {"summary":"...", "title":"...", "files":[{"path":"relative/path","content":"full file text"}]}. Planning roles may return an empty file list. Respect fileContract exactly, preserve compatible existing files, and return complete content only for files you own or change. Keep the summary under 1200 characters. Do not wrap the JSON in markdown.',
+                    },
+                    {"role": "user", "content": json.dumps(spec)},
+                ]
+                last = monotonic()
+                size = 0
+                progress_attempt = 0
+                progress_tail = ""
+
+                def save_progress(delta, attempt):
+                    nonlocal last, size, progress_attempt, progress_tail
+                    if attempt != progress_attempt:
+                        progress_attempt = attempt
+                        progress_tail = ""
+                        size = 0
+                        with database() as conn:
+                            conn.execute(
+                                'UPDATE "AgentRun" SET status=\'running\',"updatedAt"=now() WHERE id=%s',
+                                (agent_id,),
+                            )
+                    progress_tail = (progress_tail + delta)[-2000:]
+                    size += len(delta)
+                    if monotonic() - last >= 3:
+                        with database() as conn:
+                            conn.execute(
+                                'UPDATE "AgentRun" SET progress=%s,output=%s,"updatedAt"=now() WHERE id=%s',
+                                (
+                                    min(90, 10 + size // 180),
+                                    progress_tail,
+                                    agent_id,
+                                ),
+                            )
+                        last = monotonic()
+
+                def save_format_retry(attempt, error, raw):
+                    detail = (
+                        f"Agent retry {attempt + 1}: {error}. "
+                        "Requesting a shorter structured response."
+                    )
+                    with database() as conn:
+                        conn.execute(
+                            'UPDATE "AgentRun" SET status=\'queued\',progress=%s,output=%s,"updatedAt"=now() WHERE id=%s',
+                            (min(95, 20 + attempt * 25), detail, agent_id),
+                        )
+                        log(conn, pid, detail, role, "warn", agent_id)
+
+                required = {"deployment-engineer": "Dockerfile", "documentation-engineer": "README.md"}.get(role)
+                result = run_agent(
+                    messages, save_progress, save_format_retry, model=role_model, role=role,
+                    required=required if not files.get(required, "").strip() else None,
+                )
+                changes = {}
+                summary = str(result.get("summary", ""))[:3000]
+                with database() as conn:
+                    for f in result.get("files", []):
+                        try:
+                            normalized = normalize_ai_path(f["path"])
+                        except ValueError:
+                            log(
+                                conn,
+                                pid,
+                                f"Skipped invalid generated path: {f['path'][:120]}",
+                                role,
+                                "warn",
+                                agent_id,
+                            )
+                            continue
+                        if role == "documentation-engineer" and normalized != "README.md":
+                            continue
+                        if role == "deployment-engineer" and normalized == "README.md":
+                            continue
+                        save_file(conn, pid, normalized, f["content"])
+                        changes[normalized] = f["content"]
+                    if role == "product-manager" and result.get("title"):
+                        conn.execute(
+                            'UPDATE "Project" SET title=%s WHERE id=%s',
+                            (str(result["title"])[:80], pid),
+                        )
+                    conn.execute(
+                        'UPDATE "AgentRun" SET status=\'completed\',progress=100,output=%s,"completedAt"=now(),"updatedAt"=now() WHERE id=%s',
+                        (summary, agent_id),
+                    )
+                    log(
+                        conn,
+                        pid,
+                        summary or title + " completed",
+                        role,
+                        "success",
+                        agent_id,
+                    )
+                return summary[:1200], changes
+            except Exception as exc:
+                if agent_id:
+                    detail = str(exc)[:2000] if isinstance(exc, (RuntimeError, ValueError)) else "Agent failed"
+                    with database() as conn:
+                        conn.execute(
+                            """UPDATE "AgentRun" SET status='failed',error=%s,"updatedAt"=now(),
+                               "completedAt"=now() WHERE id=%s""", (detail, agent_id)
+                        )
+                raise
+
+        final_roles = []
+        for item in roles:
+            if item[0] in ("documentation-engineer", "deployment-engineer"):
+                final_roles.append(item)
+                continue
+            summary, changes = execute_role(item)
+            summaries.append(summary)
+            files.update(changes)
+        if final_roles:
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                results = list(pool.map(execute_role, final_roles))
+            for _, changes in results:
+                files.update(changes)
         with database() as conn:
+            for path, content in align_test_files(files).items():
+                save_file(conn, pid, path, content)
+                files[path] = content
+                log(conn, pid, f"Aligned generated test paths in {path}", "validator")
+            conn.execute('UPDATE "Project" SET "buildPlan"=NULL WHERE id=%s', (pid,))
             snapshot(conn, project, model=base_model)
         report = validate(pid)
         if repair:
@@ -522,11 +661,6 @@ def generate(pid, repair=None, retries=None, model=None, blueprint=None):
             else "Build failed while processing the project"
         )
         with database() as conn:
-            if agent_id:
-                conn.execute(
-                    'UPDATE "AgentRun" SET status=\'failed\',error=%s,"updatedAt"=now() WHERE id=%s',
-                    (error, agent_id),
-                )
             conn.execute(
                 'UPDATE "Project" SET status=\'failed\',error=%s,"updatedAt"=now() WHERE id=%s',
                 (error, pid),
@@ -568,6 +702,7 @@ def iterate_project(pid, instruction, target_area="all", model=None):
         spec = {
             "projectTitle": project["title"],
             "originalPrompt": project["description"],
+            "projectDecisions": project.get("memory", ""),
             "stack": project["stack"],
             "targetArea": target_area,
             "changeRequest": instruction,
@@ -659,6 +794,7 @@ def ai_assist_file(project, files, path, content, instruction, action="custom", 
         "projectTitle": project["title"],
         "stack": project["stack"],
         "targetPath": path,
+        "projectDecisions": project.get("memory", ""),
         "action": action,
         "instruction": instruction or action_prompts.get(action, action_prompts["custom"]),
         "existingPaths": [f["path"] for f in files][:60],

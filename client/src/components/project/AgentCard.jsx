@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import { agentMeta } from '../../lib/agents';
 import { cn, formatDateTime } from '../../lib/utils';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 function StatusIcon({ status, color }) {
   if (status === 'running') return <Loader2 className="h-4 w-4 animate-spin" style={{ color }} />;
@@ -34,6 +34,16 @@ function waitingLabel(agent) {
 export default function AgentCard({ agent, index = 0 }) {
   const meta = agentMeta(agent.role);
   const [expanded, setExpanded] = useState(false);
+
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!['running', 'queued'].includes(agent.status)) return undefined;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [agent.status]);
+  const end = agent.completedAt || (agent.status === 'failed' && agent.updatedAt);
+  const utc = value => Date.parse(/Z$|[+-]\d\d:\d\d$/.test(value) ? value : value + 'Z');
+  const seconds = Math.max(0, Math.floor(((end ? utc(end) : now) - utc(agent.startedAt)) / 1000));
 
   const statusLabel = {
     pending: 'Waiting',
@@ -81,7 +91,7 @@ export default function AgentCard({ agent, index = 0 }) {
         <div className="min-w-0 flex-1">
           <div className="flex items-center justify-between gap-2">
             <p className="truncate text-sm font-bold text-ink">{agent.displayName}</p>
-            <span className={cn('text-xs font-semibold capitalize', statusTone)}>{statusLabel}</span>
+            <span className={cn('text-xs font-semibold capitalize', statusTone)}>{statusLabel} {Number.isFinite(seconds) && <span className="ml-2 tabular-nums">{seconds}s</span>}</span>
           </div>
           <div className="mt-1.5 flex items-center gap-2">
             <StatusIcon status={agent.status} color={meta.color} />

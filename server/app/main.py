@@ -1,4 +1,5 @@
 import logging
+import re
 import os
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
@@ -8,7 +9,7 @@ from time import monotonic
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from psycopg import OperationalError
 from psycopg_pool import PoolTimeout
 from starlette.exceptions import HTTPException
@@ -46,6 +47,23 @@ for router in (
     reviews.router,
 ):
     app.include_router(router)
+
+
+@app.middleware("http")
+async def preview_preflight(request, call_next):
+    opaque_preview = request.headers.get("origin") == "null" and re.fullmatch(
+        r"/api/projects/[^/]+/preview/.*", request.url.path
+    )
+    if opaque_preview and request.method == "OPTIONS":
+        return Response(status_code=204, headers={
+            "Access-Control-Allow-Origin": "null",
+            "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, HEAD",
+            "Access-Control-Allow-Headers": "Content-Type, Accept",
+        })
+    response = await call_next(request)
+    if opaque_preview:
+        response.headers["Access-Control-Allow-Origin"] = "null"
+    return response
 
 
 @app.exception_handler(HTTPException)

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import {
   Copy,
   Download,
@@ -17,6 +17,8 @@ import { useToast } from '../../context/ToastContext';
 import { cn, copyText, downloadTextFile } from '../../lib/utils';
 import Badge from '../ui/Badge';
 import Button from '../ui/Button';
+
+const SourceEditor = lazy(() => import('./SourceEditor'));
 
 const LANG_LABELS = {
   javascript: 'JavaScript',
@@ -47,23 +49,26 @@ const QUICK_ASSIST = [
   { key: 'document', label: 'Add docs' },
 ];
 
-export default function FileViewer({ projectId, file, canEdit = false, onSave }) {
+export default function FileViewer({ projectId, file, canEdit = false, onSave, initialInstruction = '' }) {
   const toast = useToast();
   const [copied, setCopied] = useState(false);
   const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState('');
+  const [draft, setDraft] = useState(file?.content ?? '');
+  const [base, setBase] = useState(file?.content ?? '');
   const [saving, setSaving] = useState(false);
 
-  const [assistOpen, setAssistOpen] = useState(false);
-  const [instruction, setInstruction] = useState('');
+  const [assistOpen, setAssistOpen] = useState(Boolean(initialInstruction));
+  const [instruction, setInstruction] = useState(initialInstruction);
   const [assisting, setAssisting] = useState(false);
   const [proposal, setProposal] = useState(null);
 
   useEffect(() => {
-    setDraft(file?.content ?? '');
-    setEditing(false);
-    setProposal(null);
-  }, [file?.path, file?.content]);
+    if (draft === base && file?.content !== base) {
+      setDraft(file?.content ?? '');
+      setBase(file?.content ?? '');
+      setProposal(null);
+    }
+  }, [file?.content, draft, base]);
 
   if (!file) {
     return (
@@ -79,10 +84,10 @@ export default function FileViewer({ projectId, file, canEdit = false, onSave })
     );
   }
 
-  const dirty = editing && draft !== file.content;
+  const dirty = draft !== base;
 
   const copy = async () => {
-    if (await copyText(editing ? draft : file.content)) {
+    if (await copyText(draft)) {
       setCopied(true);
       setTimeout(() => setCopied(false), 1600);
     } else {
@@ -92,16 +97,19 @@ export default function FileViewer({ projectId, file, canEdit = false, onSave })
 
   const download = () => {
     const name = file.path.split('/').pop() || 'file.txt';
-    downloadTextFile(editing ? draft : file.content, name);
+    downloadTextFile(draft, name);
     toast.success('Downloaded', name);
   };
 
   const handleSave = async () => {
-    if (!onSave || !dirty) return;
+    if (!onSave || !dirty || !canEdit || saving) return;
     setSaving(true);
     try {
-      await onSave(file.path, draft);
+      await onSave(file.path, draft, base);
+      setBase(draft);
       setEditing(false);
+    } catch {
+      // The workspace reports the save error. Keep the draft available.
     } finally {
       setSaving(false);
     }
@@ -114,8 +122,9 @@ export default function FileViewer({ projectId, file, canEdit = false, onSave })
     try {
       const res = await projectsApi.fileAiAssist(projectId, {
         path: file.path,
-        content: editing ? draft : file.content,
+        content: draft,
         action,
+        base,
         instruction: customInstruction,
       });
       setProposal(res);
@@ -127,22 +136,25 @@ export default function FileViewer({ projectId, file, canEdit = false, onSave })
   };
 
   const applyProposal = async () => {
-    if (!proposal || !onSave) return;
+    if (!proposal || !onSave || !canEdit || saving) return;
     setSaving(true);
     try {
-      await onSave(proposal.suggestedPath, proposal.updatedContent);
+      await onSave(proposal.suggestedPath, proposal.updatedContent, proposal.base);
       if (proposal.suggestedPath === file.path) {
         setDraft(proposal.updatedContent);
+        setBase(proposal.updatedContent);
       }
       setProposal(null);
       setAssistOpen(false);
       toast.success('AI change applied', proposal.suggestedPath);
+    } catch {
+      // Keep the proposal visible after a save conflict.
     } finally {
       setSaving(false);
     }
   };
 
-  const displayContent = editing ? draft : file.content;
+  const displayContent = draft;
   const codeLines = displayContent.split('\n');
 
   return (
@@ -193,7 +205,7 @@ export default function FileViewer({ projectId, file, canEdit = false, onSave })
                 <>
                   <button
                     type="button"
-                    onClick={() => setDraft(file.content)}
+                    onClick={() => { setDraft(file.content); setBase(file.content); setProposal(null); }}
                     className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-muted hover:bg-hover hover:text-ink"
                     title="Revert changes"
                   >
@@ -303,7 +315,9 @@ export default function FileViewer({ projectId, file, canEdit = false, onSave })
                 </div>
               </div>
               <pre className="max-h-48 overflow-auto rounded-lg border border-line bg-canvas p-3 font-mono text-[11.5px] leading-relaxed text-ink">
-                <code>{proposal.updatedContent}</code>
+                <code>{proposal.diff ? proposal.diff.split('\n').map((line, index) => (
+                  <span key={index} className={cn('block', line.startsWith('+') && 'bg-emerald-100 text-emerald-900', line.startsWith('-') && 'bg-rose-100 text-rose-900')}>{line}</span>
+                )) : proposal.updatedContent}</code>
               </pre>
             </div>
           )}
@@ -312,19 +326,10 @@ export default function FileViewer({ projectId, file, canEdit = false, onSave })
 
       {/* Body */}
       {editing ? (
-        <textarea
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => {
-            if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
-              e.preventDefault();
-              handleSave();
-            }
-          }}
-          spellCheck={false}
-          aria-label={`Edit ${file.path}`}
-          className="min-h-0 flex-1 resize-none bg-canvas/80 p-4 font-mono text-[12.5px] leading-relaxed text-ink focus:outline-none"
-        />
+        <Suspense fallback={<p className="p-4 text-sm">Loading editor...</p>}>
+          <SourceEditor path={file.path} value={draft} disabled={!canEdit || saving || assisting}
+            onChange={value => { setProposal(null); setDraft(value); }} onSave={handleSave} />
+        </Suspense>
       ) : (
         <div className="min-h-0 flex-1 overflow-auto bg-canvas/60">
           <table className="w-full border-collapse font-mono text-[12.5px] leading-relaxed">

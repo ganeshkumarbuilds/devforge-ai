@@ -112,6 +112,222 @@ class ApiContractTest(unittest.TestCase):
         self.assertLessEqual(len(compact), 12)
         self.assertLessEqual(sum(map(len, compact.values())), 12 * 2800)
 
+    @unittest.skipUnless(os.getenv("DEVFORGE_DOCKER_TESTS") == "1", "Requires Docker")
+    def test_docker_preview_edits_and_recovery(self):
+        from app import runner, workflow
+        owner = self.register("preview")
+        server = """from http.server import BaseHTTPRequestHandler, HTTPServer
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.end_headers()
+        self.wfile.write(b'<html><head></head><body><form action="/echo" method="post"></form></body></html>')
+    def do_POST(self):
+        data = self.rfile.read(int(self.headers["Content-Length"]))
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(data)
+HTTPServer(("0.0.0.0", 8080), Handler).serve_forever()
+"""
+        files = {
+            "app/main.py": server,
+            "README.md": "Echo forms",
+            "Dockerfile": 'FROM python:3.11-slim\nWORKDIR /web\nCOPY app ./app\nCMD ["python","app/main.py"]',
+            "devforge.tests.json": json.dumps({
+                "unit": ["python", "-m", "py_compile", "app/main.py"],
+                "integration": ["python", "-c", "import pathlib; assert pathlib.Path('app/main.py').exists()"],
+            }),
+        }
+        response = json.dumps({"title": "Echo", "files": [
+            {"path": path, "content": content} for path, content in files.items()
+        ]})
+        with patch.object(workflow, "deltas", return_value=[response]):
+            created = self.client.post("/api/projects/generate", headers=owner,
+                json={"stack": "Python", "prompt": "Build a form echo service with no database"})
+        pid = created.json()["project"]["id"]
+        path = "/api/projects/" + pid
+
+        def clean():
+            runner.stop(pid)
+            try:
+                runner.docker("image", "rm", runner.resource(pid))
+            except RuntimeError:
+                pass
+        self.addCleanup(clean)
+        state = self.client.get(path, headers=owner).json()
+        self.assertTrue(state["validation"]["ok"], state["validation"]["issues"])
+        self.assertEqual([step["status"] for step in state["validation"]["latestRun"]["steps"]], ["passed"] * 5)
+        status = self.client.get(path + "/preview/status", headers=owner).json()
+        preview = status["url"] + "/"
+        self.assertEqual(self.client.get(preview).status_code, 403)
+        page = self.client.get(preview, params={"token": status["token"], "inspect": 1})
+        self.assertIn("devforge-element", page.text)
+        self.assertIn(preview + "echo", page.text)
+        check = self.client.options(preview + "echo", headers={
+            "Origin": "null", "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "content-type",
+        })
+        self.assertEqual(check.status_code, 204)
+        body = {"example": "hello"}
+        echo = self.client.post(preview + "echo", params={"token": status["token"]},
+                                headers={"Origin": "null"}, json=body)
+        self.assertEqual(echo.json(), body)
+        self.assertEqual(echo.headers["access-control-allow-origin"], "null")
+        self.assertEqual(self.client.post(path + "/preview/stop", headers=owner).status_code, 200)
+        self.assertEqual(self.client.post(path + "/preview/start", headers=owner).status_code, 200)
+        for endpoint in ("download", "export/logs", "export/docs?format=pdf", "export/deployment",
+                         "preview/logs", "logs", "architecture", "repairs"):
+            self.assertEqual(self.client.get(path + "/" + endpoint, headers=owner).status_code, 200, endpoint)
+        edit = {"path": "app/main.py", "content": "def broken(:", "base": server}
+        self.assertEqual(self.client.put(path + "/files", headers=owner, json=edit).status_code, 200)
+        self.assertEqual(self.client.get(path + "/download", headers=owner).status_code, 409)
+        self.assertFalse(self.client.post(path + "/validate", headers=owner).json()["ok"])
+        versions = self.client.get(path + "/versions", headers=owner).json()["versions"]
+        self.assertGreaterEqual(len(versions), 2)
+        restore = path + "/versions/" + versions[0]["id"] + "/restore"
+        self.assertEqual(self.client.post(restore, headers=owner).status_code, 200)
+        self.assertEqual(self.client.get(path + "/download", headers=owner).status_code, 200)
+
+    def test_account_chat_tools_and_review(self):
+        from app import ai, reviews
+        headers = self.register("alice")
+        client = self.client
+        for route in ("auth/me", "auth/sessions", "ai/status", "ai/models", "ai-tools",
+                      "projects/stats", "projects/status", "health"):
+            self.assertEqual(client.get("/api/" + route, headers=headers).status_code, 200, route)
+        result = client.patch("/api/auth/profile", headers=headers, json={"name": "Alice Example"})
+        self.assertEqual(result.json()["user"]["name"], "Alice Example")
+        result = client.patch("/api/auth/settings", headers=headers, json={"theme": "dark"})
+        self.assertEqual(result.json()["settings"]["theme"], "dark")
+        with patch.object(ai, "deltas", return_value=['{"enhancedPrompt":"Build a calendar"}']):
+            result = client.post("/api/ai/enhance-prompt", headers=headers, json={"prompt": "Calendar app"})
+            self.assertEqual(result.json()["blueprint"]["enhancedPrompt"], "Build a calendar")
+        chat = "/api/chat/conversations"
+        cid = client.post(chat, headers=headers, json={"title": "Example"}).json()["conversation"]["id"]
+        path = chat + "/" + cid
+        with patch.object(ai, "deltas", return_value=["Hello", " world"]):
+            result = client.post(path + "/messages", headers=headers, json={"content": "Hi"})
+            self.assertIn("Hello world", result.text)
+            tool = client.get("/api/ai-tools", headers=headers).json()["tools"][0]["id"]
+            result = client.post("/api/ai-tools/run", headers=headers,
+                json={"tool": tool, "messages": [{"role": "user", "content": "Example"}]})
+            self.assertIn("Hello world", result.text)
+        self.assertEqual(len(client.get(path, headers=headers).json()["messages"]), 2)
+        self.assertEqual(client.patch(path, headers=headers, json={"title": "Renamed"}).status_code, 200)
+        self.assertEqual(client.delete(path, headers=headers).status_code, 200)
+        with patch.object(reviews, "deltas", return_value=['{"summary":"Reviewed","findings":[]}']):
+            upload = client.post("/api/reviews/upload", headers=headers,
+                                 files={"files": ("example.py", b"print(42)")})
+        review = "/api/reviews/" + upload.json()["review"]["id"]
+        self.assertEqual(client.get(review, headers=headers).json()["review"]["status"], "completed")
+        self.assertTrue(client.get(review + "/export/pdf", headers=headers).content.startswith(b"%PDF"))
+        self.assertEqual(client.delete(review, headers=headers).status_code, 200)
+        self.assertEqual(client.post("/api/auth/logout", headers=headers).status_code, 200)
+        self.assertEqual(client.get("/api/auth/me", headers=headers).status_code, 401)
+
+    def test_dashboard_iteration_and_version_diff(self):
+        from app import workflow, runner
+        owner = self.register("iteration")
+        files = [{"path": "Dockerfile", "content": "FROM scratch"},
+                 {"path": "README.md", "content": "First version"}]
+        with patch.object(workflow, "deltas", return_value=[json.dumps({"files": files})]), patch.object(
+            runner, "build"
+        ), patch.object(runner, "restart"):
+            created = self.client.post("/api/projects/generate", headers=owner,
+                json={"prompt": "Build a static site", "stack": "React"})
+        path = "/api/projects/" + created.json()["project"]["id"]
+        self.client.patch(path, headers=owner, json={"title": "Atlas"})
+        self.assertTrue(self.client.patch(path + "/favorite", headers=owner).json()["favorite"])
+        self.assertEqual(self.client.get("/api/projects?search=Atlas", headers=owner).json()["total"], 1)
+        self.client.put(path + "/memory", headers=owner, json={"previous": "", "memory": "Use React"})
+        files[1]["content"] = "Second version"
+        with patch.object(workflow, "deltas", return_value=[json.dumps({"files": files})]) as model:
+            result = self.client.post(path + "/iterate", headers=owner,
+                                      json={"prompt": "Update the readme", "area": "docs"})
+            self.assertEqual(result.status_code, 202, result.text)
+            self.assertIn("Use React", model.call_args.args[0][1]["content"])
+        versions = self.client.get(path + "/versions", headers=owner).json()["versions"]
+        diff = path + "/versions/" + versions[-1]["id"] + "/diff/" + versions[0]["id"]
+        self.assertEqual(self.client.get(diff, headers=owner).json()["stats"]["modified"], 1)
+        with patch.object(runner, "stop"):
+            self.assertEqual(self.client.delete(path, headers=owner).status_code, 200)
+        self.assertEqual(self.client.get(path, headers=owner).status_code, 404)
+
+    def test_memory_editor_and_deployment(self):
+        from app import workflow, artifacts
+        owner = self.register("workspace")
+        with patch.object(workflow, "generate"):
+            created = self.client.post("/api/projects/generate", headers=owner,
+                json={"prompt": "Create a small example", "stack": "Python"})
+        pid = created.json()["project"]["id"]
+        path = "/api/projects/" + pid
+        from app.db import database
+        with database() as conn:
+            conn.execute("""UPDATE "Project" SET status='completed' WHERE id=%s""", (pid,))
+        decision = {"memory": "Keep the API versioned", "previous": ""}
+        self.assertEqual(self.client.put(path + "/memory", headers=owner, json=decision).status_code, 200)
+        self.assertEqual(self.client.put(path + "/memory", headers=owner, json=decision).status_code, 409)
+        graph = self.client.get(path + "/architecture", headers=owner).json()
+        self.assertEqual(graph["memory"], decision["memory"])
+        edit = {"path": "main.py", "content": "x = 1", "base": None}
+        self.assertEqual(self.client.put(path + "/files", headers=owner, json=edit).status_code, 200)
+        self.assertEqual(self.client.put(path + "/files", headers=owner, json=edit).status_code, 409)
+        with patch.object(workflow, "ai_assist_file", return_value={
+            "suggestedPath": "main.py", "updatedContent": "x = 2"
+        }):
+            proposal = self.client.post(path + "/files/ai-assist", headers=owner,
+                json={**edit, "base": edit["content"], "action": "fix"}).json()
+        self.assertIn("+x = 2", proposal["diff"])
+        self.assertEqual(proposal["base"], edit["content"])
+        with patch.object(artifacts.httpx, "Client") as mock_client:
+            client = mock_client.return_value.__enter__.return_value
+            client.get.return_value.raise_for_status.return_value.json.return_value = [
+                {"deploy": {"id": "dep-test", "status": "live"}}
+            ]
+            result = self.client.post(path + "/render", headers=owner,
+                json={"token": "test-only", "service": "srv-test", "action": "status"})
+            self.assertEqual(result.json()["deploys"][0]["status"], "live")
+            client.post.assert_not_called()
+            client.post.return_value.raise_for_status.return_value.json.return_value = {
+                "id": "dep-sample", "status": "created"
+            }
+            for action in ("deploy", "a" * 40):
+                result = self.client.post(path + "/render", headers=owner,
+                    json={"token": "test-only", "service": "srv-test", "action": action})
+                self.assertEqual(result.json()["deploys"][0]["status"], "created")
+                self.assertEqual(client.post.call_args.kwargs["json"],
+                                 {} if action == "deploy" else {"commitId": action})
+            client.get.return_value.raise_for_status.return_value.json.side_effect = [
+                {"ownerId": "owner-test", "serviceDetails": {"healthCheckPath": "/health"}},
+                {"logs": [{"timestamp": "now", "message": "Ready"}]},
+            ]
+            result = self.client.post(path + "/render", headers=owner,
+                json={"token": "test-only", "service": "srv-test", "action": "logs"})
+            self.assertEqual(result.json()["healthPath"], "/health")
+            self.assertEqual(result.json()["logs"][0]["message"], "Ready")
+
+    def test_resume_keeps_completed_work(self):
+        from app import runner, workflow
+        owner = self.register("resume")
+        payload = json.dumps({"summary": "Plan", "files": [
+            {"path": "README.md", "content": "Read me"},
+            {"path": "Dockerfile", "content": "FROM scratch"},
+        ]})
+        with patch.object(workflow, "deltas", side_effect=[[payload], RuntimeError("offline")]):
+            created = self.client.post("/api/projects/generate", headers=owner,
+                json={"prompt": "Create a static site", "stack": "React"})
+        path = "/api/projects/" + created.json()["project"]["id"]
+        with patch.object(workflow, "deltas", return_value=[payload]) as model, patch.object(
+            runner, "build"
+        ), patch.object(runner, "restart"):
+            response = self.client.post(path + "/resume", headers=owner)
+        self.assertEqual(response.status_code, 202)
+        self.assertEqual(model.call_count, 5)
+        self.assertEqual(self.client.post(path + "/resume", headers=owner).status_code, 409)
+        self.assertTrue(self.client.get(path, headers=owner).json()["validation"]["ok"])
+
     def test_automatic_repair_runs_one_agent_and_revalidates(self):
         from app import runner, workflow
 

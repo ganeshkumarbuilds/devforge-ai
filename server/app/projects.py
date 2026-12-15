@@ -266,6 +266,17 @@ def remove(pid: str, uid=Depends(user_id)):
     return {"ok": True}
 
 
+@router.post("/{pid}/resume", status_code=202)
+def resume(pid: str, tasks: BackgroundTasks, uid=Depends(user_id)):
+    with database() as conn:
+        project = owned(conn, pid, uid, True)
+        if project["status"] != "failed" or not project.get("buildPlan"):
+            raise HTTPException(409, "No interrupted generation to resume")
+        conn.execute("""UPDATE "Project" SET status='running',error=NULL WHERE id=%s""", (pid,))
+    tasks.add_task(workflow.generate, pid, model=project["buildPlan"]["model"])
+    return {"ok": True}
+
+
 @router.post("/{pid}/rebuild", status_code=202)
 def rebuild(pid: str, tasks: BackgroundTasks, uid=Depends(user_id)):
     with database() as conn:
@@ -273,7 +284,7 @@ def rebuild(pid: str, tasks: BackgroundTasks, uid=Depends(user_id)):
         for table in ("AgentRun", "ProjectFile", "ValidationRun", "BuildLog"):
             conn.execute(f'DELETE FROM "{table}" WHERE "projectId"=%s', (pid,))
         conn.execute(
-            'UPDATE "Project" SET status=\'running\',validated=false,"validationStatus"=\'none\',"validationError"=NULL,error=NULL,"updatedAt"=now() WHERE id=%s',
+            'UPDATE "Project" SET "buildPlan"=NULL,status=\'running\',validated=false,"validationStatus"=\'none\',"validationError"=NULL,error=NULL,"updatedAt"=now() WHERE id=%s',
             (pid,),
         )
     tasks.add_task(workflow.generate, pid)
@@ -300,7 +311,7 @@ def repair(pid: str, data: dict, tasks: BackgroundTasks, uid=Depends(user_id)):
     with database() as conn:
         idle(owned(conn, pid, uid, True))
         conn.execute(
-            "UPDATE \"Project\" SET status='recovering',validated=false WHERE id=%s",
+            "UPDATE \"Project\" SET \"buildPlan\"=NULL,status='recovering',validated=false WHERE id=%s",
             (pid,),
         )
         row = insert(
@@ -350,7 +361,17 @@ def upsert_file(pid: str, data: dict, uid=Depends(user_id)):
     except ValueError as exc:
         raise HTTPException(400, str(exc))
     with database() as conn:
-        idle(owned(conn, pid, uid, True))
+        project = owned(conn, pid, uid, True)
+        idle(project)
+        if "base" in data:
+            previous = conn.execute(
+                'SELECT content FROM "ProjectFile" WHERE "projectId"=%s AND path=%s',
+                (pid, safe_path),
+            ).fetchone()
+            if (previous or {}).get("content") != data["base"]:
+                raise HTTPException(409, "File changed. Reload and review the latest version.")
+            if previous or workflow.source(conn, pid):
+                workflow.snapshot(conn, project, notes=f"Before editing {safe_path}")
         workflow.save_file(conn, pid, safe_path, content)
         conn.execute(
             'UPDATE "Project" SET validated=false,"validationStatus"=\'none\',"updatedAt"=now() WHERE id=%s',
@@ -374,7 +395,10 @@ def delete_file(pid: str, path: str = Query(..., min_length=1), uid=Depends(user
     except ValueError as exc:
         raise HTTPException(400, str(exc))
     with database() as conn:
-        idle(owned(conn, pid, uid, True))
+        project = owned(conn, pid, uid, True)
+        idle(project)
+        if workflow.source(conn, pid):
+            workflow.snapshot(conn, project, notes=f"Before deleting {safe_path}")
         res = conn.execute(
             'DELETE FROM "ProjectFile" WHERE "projectId"=%s AND path=%s',
             (pid, safe_path),
@@ -411,6 +435,9 @@ def file_ai_assist(pid: str, data: dict, uid=Depends(user_id)):
         if not p:
             raise HTTPException(404, "Project not found")
         files = workflow.source(conn, pid)
+        current = next((f["content"] for f in files if f["path"] == raw_path), None)
+        if "base" in data and data["base"] != current:
+            raise HTTPException(409, "The file changed. Review the latest version before requesting an edit.")
     try:
         proposal = workflow.ai_assist_file(
             p,
@@ -423,15 +450,39 @@ def file_ai_assist(pid: str, data: dict, uid=Depends(user_id)):
         )
     except (RuntimeError, ValueError) as exc:
         raise HTTPException(502, str(exc))
+    from difflib import unified_diff
+    target = proposal["suggestedPath"]
+    before = content if target == raw_path else next(
+        (f["content"] for f in files if f["path"] == target), ""
+    )
+    proposal["diff"] = "\n".join(unified_diff(
+        before.splitlines(), proposal["updatedContent"].splitlines(),
+        fromfile=target, tofile=target, lineterm=""
+    ))
+    proposal["base"] = next((f["content"] for f in files if f["path"] == target), None)
     return proposal
+
+
+@router.put("/{pid}/memory")
+def memory(pid: str, data: dict, uid=Depends(user_id)):
+    value = data.get("memory")
+    if not isinstance(value, str) or len(value) > 4000:
+        raise HTTPException(400, "Provide up to 4000 characters of project decisions")
+    with database() as conn:
+        project = owned(conn, pid, uid, True)
+        idle(project)
+        if project["memory"] != data.get("previous"):
+            raise HTTPException(409, "Decisions changed. Refresh before saving.")
+        conn.execute('UPDATE "Project" SET memory=%s WHERE id=%s', (value, pid))
+    return {"memory": value}
 
 
 @router.get("/{pid}/architecture")
 def architecture(pid: str, uid=Depends(user_id)):
     with database() as conn:
-        owned(conn, pid, uid)
+        project = owned(conn, pid, uid)
         files = workflow.source(conn, pid)
-    return analyzer.analyze_architecture(files)
+    return {**analyzer.analyze_architecture(files), "memory": project["memory"]}
 
 
 @router.get("/{pid}/repairs")

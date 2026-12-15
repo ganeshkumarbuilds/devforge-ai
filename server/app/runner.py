@@ -154,3 +154,24 @@ def start(pid):
 def restart(pid):
     stop(pid)
     return start(pid)
+
+
+def test_command(pid, command):
+    """Run the project's test command in a disposable copy of the built image."""
+    if not isinstance(command, list) or not command or not all(
+        isinstance(arg, str) and arg and "\x00" not in arg for arg in command
+    ):
+        raise ValueError("devforge.tests.json commands must be nonempty arrays of strings")
+    name = resource(pid) + "-tests"
+    try:
+        docker(
+            "run", "--rm", "--name", name, "--network", "none",
+            "--memory", "512m", "--cpus", "1", "--pids-limit", "128",
+            "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+            "--entrypoint", command[0], resource(pid), *command[1:], timeout=120,
+        )
+    finally:
+        try:
+            docker("rm", "-f", name)
+        except RuntimeError:
+            pass

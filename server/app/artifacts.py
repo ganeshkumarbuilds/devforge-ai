@@ -11,6 +11,7 @@ from urllib.parse import quote
 
 import httpx
 import jwt
+from starlette.concurrency import run_in_threadpool
 from fastapi import (
     APIRouter,
     BackgroundTasks,
@@ -227,8 +228,11 @@ def get_version(pid: str, vid: str, uid=Depends(user_id)):
 @router.post("/{pid}/versions/{vid}/restore")
 def restore(pid: str, vid: str, tasks: BackgroundTasks, uid=Depends(user_id)):
     with database() as conn:
-        idle(owned(conn, pid, uid, True))
+        project = owned(conn, pid, uid, True)
+        idle(project)
         v = version(conn, pid, vid)
+        if workflow.source(conn, pid):
+            workflow.snapshot(conn, project, notes="Before restoring " + v["version"])
         conn.execute('DELETE FROM "ProjectFile" WHERE "projectId"=%s', (pid,))
         for f in v["files"]:
             workflow.save_file(conn, pid, f["path"], f["content"])
@@ -313,7 +317,7 @@ def migration(pid: str, vid: str, uid=Depends(user_id)):
 @router.get("/{pid}/preview/status")
 def preview_status(pid: str, uid=Depends(user_id)):
     with database() as conn:
-        owned(conn, pid, uid)
+        project = owned(conn, pid, uid)
     token = jwt.encode(
         {
             "sub": uid,
@@ -325,7 +329,8 @@ def preview_status(pid: str, uid=Depends(user_id)):
         algorithm="HS256",
     )
     return {
-        "status": runner.inspect(pid),
+        "status": {**runner.inspect(pid), "buildId": project["validationAttempts"]}
+        if project["validated"] else {"state": "stopped", "running": False},
         "token": token,
         "url": f"/api/projects/{pid}/preview",
     }
@@ -371,9 +376,13 @@ def preview_logs(pid: str, after: int = 0, uid=Depends(user_id)):
     }
 
 
-@router.get("/{pid}/preview/")
-@router.get("/{pid}/preview/{path:path}")
-def proxy(pid: str, request: Request, path: str = "", token: str = ""):
+@router.api_route("/{pid}/preview/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"], include_in_schema=False)
+async def proxy(pid: str, request: Request, path: str, token: str = ""):
+    content = await request.body()
+    return await run_in_threadpool(forward_preview, pid, request, path, token, content)
+
+
+def forward_preview(pid, request, path, token, content):
     prefix = f"/api/projects/{pid}/preview/"
     token = token or request.cookies.get("devforge_preview", "")
     try:
@@ -395,10 +404,13 @@ def proxy(pid: str, request: Request, path: str = "", token: str = ""):
     if not runtime["running"]:
         raise HTTPException(503, "Preview is stopped")
     try:
-        upstream = httpx.get(
+        upstream = httpx.request(
+            request.method,
             f"http://127.0.0.1:{runtime['port']}/" + quote(path, safe="/"),
+            content=content,
+            headers={k: v for k, v in request.headers.items() if k in ("content-type", "accept")},
             params=[
-                (k, v) for k, v in request.query_params.multi_items() if k != "token"
+                (k, v) for k, v in request.query_params.multi_items() if k not in ("token", "inspect")
             ],
             timeout=15,
             trust_env=False,
@@ -409,10 +421,55 @@ def proxy(pid: str, request: Request, path: str = "", token: str = ""):
     body = upstream.content
     if "text/html" in mime:
         body = re.sub(
-            r"""(src|href)=(["'])/(?!/)""",
+            r"""(?i)\b(src|href|action)=(["'])/(?!/)""",
             lambda m: m[1] + "=" + m[2] + prefix,
             upstream.text,
         ).encode()
+        # The sandbox has an opaque origin. Route local requests through the
+        # project proxy without sending workspace cookies or credentials.
+        bridge = b"""<script>
+        (() => {
+          const base = new URL('./', location.href);
+          const token = new URL(location.href).searchParams.get('token');
+          function local(input) {
+            const url = new URL(input, location.href);
+            if (url.origin !== base.origin) return input;
+            if (!url.pathname.startsWith(base.pathname)) {
+              url.pathname = base.pathname + url.pathname.slice(1);
+            }
+            if (token) url.searchParams.set('token', token);
+            return url.href;
+          }
+          const fetchOriginal = window.fetch.bind(window);
+          window.fetch = (input, init) => {
+            if (input instanceof Request) {
+              const target = local(input.url);
+              return fetchOriginal(target === input.url ? input : new Request(target, input), init);
+            }
+            return fetchOriginal(local(input), init);
+          };
+          const open = XMLHttpRequest.prototype.open;
+          XMLHttpRequest.prototype.open = function(method, url, ...args) {
+            return open.call(this, method, local(url), ...args);
+          };
+          document.addEventListener('submit', event => {
+            event.target.action = local(event.target.action);
+          }, true);
+        })();
+        </script>"""
+        head = re.search(br"(?i)<head(?:\s[^>]*)?>", body)
+        offset = head.end() if head else 0
+        body = body[:offset] + bridge + body[offset:]
+        if request.query_params.get("inspect") == "1":
+            body += b"""<script>
+            document.addEventListener('click', function(event) {
+              event.preventDefault();
+              event.stopImmediatePropagation();
+              const el = event.target;
+              parent.postMessage({type:'devforge-element', tag:el.localName,
+                label:(el.innerText || el.getAttribute('aria-label') || '').slice(0,120)}, '*');
+            }, true);
+            </script>"""
     origins = [origin.strip() for origin in os.getenv("CORS_ORIGIN", "").split(",")]
     ancestors = ["'self'", "http://localhost:5173", "http://127.0.0.1:5173"]
     ancestors.extend(
@@ -426,11 +483,17 @@ def proxy(pid: str, request: Request, path: str = "", token: str = ""):
         status_code=upstream.status_code,
         headers={
             "Content-Type": mime,
+            "Referrer-Policy": "no-referrer",
+            "Cache-Control": "no-store",
+            "Access-Control-Allow-Origin": "null",
             "Content-Security-Policy": "sandbox allow-scripts allow-forms; frame-ancestors "
             + " ".join(ancestors),
             "X-Content-Type-Options": "nosniff",
         },
     )
+    location = upstream.headers.get("location", "")
+    if upstream.is_redirect and location.startswith("/") and not location.startswith("//"):
+        response.headers["Location"] = prefix + location.lstrip("/")
     response.set_cookie(
         "devforge_preview",
         token,
@@ -440,3 +503,42 @@ def proxy(pid: str, request: Request, path: str = "", token: str = ""):
         secure=secure,
     )
     return response
+
+
+@router.post("/{pid}/render")
+def render_service(pid: str, data: dict, uid=Depends(user_id)):
+    with database() as conn:
+        owned(conn, pid, uid)
+    service = str(data.get("service", ""))
+    token = str(data.get("token", ""))
+    action = str(data.get("action", "status"))
+    if not re.fullmatch(r"srv-[a-zA-Z0-9-]+", service) or not re.fullmatch(r"[!-~]{1,500}", token):
+        raise HTTPException(400, "Enter a Render service ID and API key")
+    if action not in ("status", "deploy", "logs") and not re.fullmatch(r"[a-f0-9]{40}", action):
+        raise HTTPException(400, "Invalid deployment action")
+    url = f"https://api.render.com/v1/services/{service}/deploys"
+    try:
+        with httpx.Client(headers={"Authorization": "Bearer " + token}, timeout=20) as client:
+            if action == "logs":
+                info = client.get(url.removesuffix("/deploys")).raise_for_status().json()
+                logs = client.get("https://api.render.com/v1/logs", params={
+                    "ownerId": info["ownerId"], "resource": service, "limit": 50
+                }).raise_for_status().json()
+                return {
+                    "logs": [{"timestamp": row.get("timestamp"), "message": str(row.get("message", ""))[:2000]}
+                             for row in logs["logs"][:50]],
+                    "suspended": info.get("suspended"),
+                    "healthPath": (info.get("serviceDetails") or {}).get("healthCheckPath"),
+                }
+            if action != "status":
+                payload = {} if action == "deploy" else {"commitId": action}
+                result = client.post(url, json=payload).raise_for_status()
+                rows = [{"deploy": result.json()}]
+            else:
+                rows = client.get(url).raise_for_status().json()
+            return {"deploys": [
+                {"id": item["id"], "status": item["status"], "commit": (item.get("commit") or {}).get("id")}
+                for row in rows for item in [row["deploy"]]
+            ]}
+    except (httpx.HTTPError, ValueError, KeyError, TypeError):
+        raise HTTPException(502, "Check the service history and Render credentials before retrying")

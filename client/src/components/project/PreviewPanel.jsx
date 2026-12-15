@@ -36,7 +36,21 @@ const STATE_META = {
   disabled: { tone: 'slate', label: 'Preview disabled' },
 };
 
-export default function PreviewPanel({ projectId }) {
+export default function PreviewPanel({ projectId, files, onInspect }) {
+  const frame = useRef(null);
+  const [picking, setPicking] = useState(false);
+  const [element, setElement] = useState(null);
+  useEffect(() => {
+    if (!picking) return undefined;
+    function receive(event) {
+      if (!frame.current || event.source !== frame.current.contentWindow || event.data?.type !== 'devforge-element') return;
+      const { tag, label } = event.data;
+      if (typeof tag !== 'string' || typeof label !== 'string') return;
+      setElement({ tag: tag.slice(0, 32), label: label.slice(0, 120) });
+    }
+    window.addEventListener('message', receive);
+    return () => window.removeEventListener('message', receive);
+  }, [picking]);
   const toast = useToast();
 
   const [status, setStatus] = useState(null);
@@ -51,6 +65,7 @@ export default function PreviewPanel({ projectId }) {
 
   const lastLogIndexRef = useRef(0);
   const logsBottomRef = useRef(null);
+  const tokenTime = useRef(0);
   const prevBuildIdRef = useRef(null);
   const prevStateRef = useRef(null);
 
@@ -58,7 +73,10 @@ export default function PreviewPanel({ projectId }) {
     try {
       const data = await projectsApi.previewStatus(projectId);
       setStatus(data.status);
-      setToken(data.token);
+      if (Date.now() - tokenTime.current > 50 * 60 * 1000) {
+        setToken(data.token);
+        tokenTime.current = Date.now();
+      }
       setUrl(data.url);
     } catch {
       /* keep last known status */
@@ -85,7 +103,7 @@ export default function PreviewPanel({ projectId }) {
       await fetchStatus();
       await fetchLogs();
       setLoading(false);
-      timer = setTimeout(tick, 2500);
+      if (!cancelled) timer = setTimeout(tick, 2500);
     };
     tick();
     return () => {
@@ -229,15 +247,30 @@ export default function PreviewPanel({ projectId }) {
         <div className="flex h-10 shrink-0 items-center gap-2 border-b border-line bg-surface/60 px-4">
           <MonitorPlay className="h-4 w-4 text-accent-soft" />
           <span className="text-xs font-semibold text-muted">Browser preview</span>
-          {running && <span className="ml-auto text-[10px] text-muted">auto-refresh on</span>}
+          {running && <button type="button" className="ml-auto text-xs font-semibold text-accent"
+            onClick={() => { setPicking(!picking); setElement(null); }}>
+            {picking ? 'Stop selecting' : 'Select element'}
+          </button>}
         </div>
+        {picking && <div className="flex flex-wrap items-center gap-2 border-b border-line p-3 text-sm">
+          {element ? <>
+            <span className="max-w-xs truncate">{element.tag} &middot; {element.label}</span>
+            <select aria-label="Source file to edit" value="" className="max-w-xs rounded border border-line p-1"
+              onChange={event => onInspect(event.target.value, element)}>
+              <option value="" disabled>Choose source file to edit</option>
+              {[...files].sort((a, b) => Number(b.content.includes(element.label)) - Number(a.content.includes(element.label)))
+                .map(file => <option key={file.path} value={file.path}>{file.path}</option>)}
+            </select>
+          </> : 'Click an element in the preview to edit it with AI.'}
+        </div>}
         <div className="relative min-h-0 flex-1 bg-canvas">
           {loading && !iframeSrc ? (
             <FullPageLoader label="Preparing preview…" />
           ) : iframeSrc ? (
             <iframe
               key={iframeKey}
-              src={iframeSrc}
+              ref={frame}
+              src={iframeSrc + (picking ? '&inspect=1' : '')}
               title="Project preview"
               className="h-full w-full border-0 bg-white"
               sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-popups"

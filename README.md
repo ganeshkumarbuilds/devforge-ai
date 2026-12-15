@@ -1,240 +1,248 @@
-# 🚀 DevForge AI
+<div align="center">
 
-> An AI-powered Software Engineering Platform that transforms natural language prompts into production-ready full-stack applications using a coordinated team of AI agents.
+# DevForge AI
 
-## 📖 Overview
+**Describe an app, inspect the generated code, and run it before you ship.**
 
-DevForge AI is an intelligent software engineering platform that automates the software development lifecycle.
+[Live demo](https://devforge-ai-hazel.vercel.app/) · [Quickstart](#quickstart) · [Architecture](#architecture) · [Testing](#testing)
 
-Simply describe your application idea in plain English, and DevForge AI coordinates multiple AI agents to:
+</div>
 
-- 📝 Understand requirements
-- 🏗️ Design the architecture
-- 💻 Generate frontend and backend code
-- 🗄️ Configure the database
-- 📦 Package the project
-- 📥 Export a production-ready ZIP
+![DevForge AI dashboard with a project prompt, example ideas, and stack selection](screenshots/dashboard.png)
 
----
+DevForge AI turns a plain-English brief into a working source tree. Up to eight AI agents plan the application, write code and tests, and prepare documentation and a Dockerfile. You can follow each agent’s progress, review changes, and try the result in a live preview before downloading a ZIP or opening a GitHub pull request.
 
-# 📸 Screenshots
+## Try a first build
 
-## 🏠 Landing Page
+Open the [demo](https://devforge-ai-hazel.vercel.app/) or [run DevForge locally](#quickstart). Create an account, choose Python, and enter this prompt on the dashboard.
 
-![Landing Page](screenshots/landing-page.png)
+> Build a FastAPI counter with no database. Serve an HTML page with an Increment button at /. Each click should POST to /increment and display the updated count without reloading. Start at zero. Include offline unit and integration tests for the page and two consecutive increments.
 
----
+1. **Build** — Follow agent timings and open the console to inspect validation results.
+2. **Preview** — Click **Increment** twice. The page should display **2**.
+3. **Files** — Ask the file copilot to add a reset button. Review the diff before applying it.
+4. **Versions** — Compare snapshots or restore an earlier version. Validate the current source before exporting it.
 
-## 🔐 Login
+<details>
+<summary>More screenshots</summary>
 
-![Login](screenshots/login.png)
+![DevForge AI landing page](screenshots/landing-page.png)
 
----
+| Sign in | Create an account |
+| --- | --- |
+| ![Sign-in form](screenshots/login.png) | ![Registration form](screenshots/register.png) |
 
-## 📝 Register
+</details>
 
-![Register](screenshots/register.png)
+## Workspace features
 
----
+| Area | What you can do |
+| --- | --- |
+| Generation | Expand a prompt into a blueprint, choose models by role, follow live output, and resume a failed generation from completed agents. |
+| Architecture | Explore imports, API endpoints, and database relationships. Select a file to see its direct and indirect importers. Save project decisions for future AI edits. |
+| Editing | Use CodeMirror for syntax highlighting, search, and undo. Select a preview element, choose its source file, and request a change with a reviewable diff. |
+| Quality | Inspect source checks, Docker build output, test results, and HTTP startup. When validation fails, a repair agent receives the error and relevant files. |
+| History | Compare versions, restore source snapshots, inspect build logs, and export documentation or a source archive. |
+| AI tools | Keep chat history, run focused coding tools, and review an uploaded codebase or a workspace project. Export review findings as a PDF. |
+| Delivery | Review release files, create a private GitHub repository, open a pull request, and deploy through a Render blueprint with optional PostgreSQL. |
 
-## 📊 Dashboard
+## Architecture
 
-![Dashboard](screenshots/dashboard.png)
+The React client talks to a FastAPI service. PostgreSQL stores projects, files, agent runs, checkpoints, validation reports, and version history. The API worker uses Docker to build and run each generated app.
 
----
+```mermaid
+flowchart TB
+    UI["React workspace · Vite + CodeMirror"]
+    API["FastAPI · Uvicorn"]
+    DB[("PostgreSQL")]
+    AI["OpenRouter"]
+    UI -->|Requests| API
+    API -->|Progress events and preview| UI
+    API <--> DB
 
-## 🤖 AI Project Generation
+    subgraph pipeline["Generation and validation"]
+        Plan["Product manager → Architect"]
+        Code["Database → Backend → Frontend"]
+        QA["QA engineer"]
+        Docs["Documentation"]
+        Deploy["Deployment"]
+        Check{"Docker build, tests and HTTP"}
+        Repair["Targeted repair"]
+        Plan --> Code --> QA
+        QA --> Docs
+        QA --> Deploy
+        Docs --> Check
+        Deploy --> Check
+        Check -->|Retryable failure| Repair --> Check
+    end
 
-![AI Project Generation](screenshots/generate-project.png)
-
----
-
-# ✨ Features
-
-- 🤖 Multi-agent AI software development
-- 📝 Natural language application generation
-- 🎨 Automatic React frontend generation
-- ⚙️ Stack-aware backend generation
-- 🗄️ PostgreSQL connection pooling
-- 🔐 Secure authentication system
-- 📦 Download generated projects as ZIP
-- 📊 Build logs and generation history
-- 🌐 OpenRouter AI integration
-- 💾 Versioned source snapshots
-- 🐘 PostgreSQL support
-- 🚀 Ready for deployment
-
----
-
-# 🛠️ Tech Stack
-
-## Frontend
-
-- React
-- Vite
-- JavaScript
-- CSS
-
-## Backend
-
-- Python 3.11+
-- FastAPI and Uvicorn
-- Psycopg and PostgreSQL
-- JWT Authentication
-- bcrypt
-
-## AI
-
-- OpenRouter API
-- DeepSeek Chat V3
-
-## Deployment
-
-- Vercel
-- Neon PostgreSQL
-
----
-
-# 📂 Project Structure
-
-```
-devforge-ai
-│
-├── client/
-│   ├── src/
-│   ├── public/
-│   └── package.json
-│
-├── server/
-│   ├── app/
-│   ├── migrations/
-│   ├── generated/
-│   ├── requirements.txt
-│   └── .env
-│
-├── screenshots/
-│
-└── README.md
+    API --> Plan
+    API <-->|Model requests| AI
+    Check -->|Passed| Ready["Live preview and ZIP export"]
+    UI -->|Publish after review| GH["GitHub PR + Actions"]
+    GH -->|Merge and connect| Render["Render web service + optional PostgreSQL"]
 ```
 
----
+The planner skips roles for explicitly scoped requests such as `frontend only`, `API only`, or `no database`. Documentation and deployment can run in parallel after QA. Completed work is saved so a failed generation can resume without repeating successful agents.
 
-# ⚡ Getting Started
+## Quickstart
 
-## Clone Repository
+Use **Node.js 20+** with npm, **Python 3.11+**, a PostgreSQL database, and an OpenRouter API key. Start Docker Desktop or Docker Engine on the API host for builds and previews. Check that `docker info` can reach the daemon.
 
 ```bash
 git clone https://github.com/ganeshkumarbuilds/devforge-ai.git
-
 cd devforge-ai
 ```
 
----
+### 1. Configure the API
 
-## Install Frontend
+From the repository root, create the virtual environment and copy the [environment template](server/.env.example).
 
-```bash
-cd client
+**Windows PowerShell**
 
-npm install
-
-npm run dev
+```powershell
+cd server
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+Copy-Item .env.example .env
 ```
 
----
-
-## Install Backend
-
-Set `DATABASE_URL` and `JWT_SECRET` in `server/.env` before starting. The migration command applies the existing PostgreSQL SQL history and recognizes migrations previously recorded by Prisma. For a database provisioned with schema push and no migration ledger, verify its schema and baseline its migration history before applying SQL.
+**macOS or Linux**
 
 ```bash
-cd ../server
-python -m venv .venv
-# On Windows PowerShell
-.\.venv\Scripts\Activate.ps1
-# On Linux or macOS use: source .venv/bin/activate
+cd server
+python3 -m venv .venv
+source .venv/bin/activate
+cp .env.example .env
+```
+
+Edit `server/.env`. Use an existing database and a unique JWT secret. Generate a secret locally with `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
+
+```dotenv
+DATABASE_URL=postgresql://username:password@localhost:5432/devforge?schema=public
+JWT_SECRET=replace_with_generated_secret
+OPENROUTER_API_KEY=replace_with_your_key
+OPENROUTER_MODEL=openrouter/free
+CORS_ORIGIN=http://localhost:5173
+```
+
+Keep these credentials in the server environment. For hosted PostgreSQL, use the provider’s connection string and TLS settings.
+
+### 2. Start the backend
+
+In the activated `server` terminal, install dependencies, apply migrations, and start the API.
+
+```bash
 python -m pip install -r requirements.txt
 python -m app.migrate
 python -m uvicorn app.main:app --host 127.0.0.1 --port 5000
 ```
 
-The Vite development server proxies `/api` to port 5000. FastAPI publishes its API schema at `/openapi.json` and interactive documentation at `/docs`. In production, set the API service root to `server`, install `requirements.txt`, and start `python -m uvicorn app.main:app --host 0.0.0.0 --port $PORT`. Set `VITE_API_BASE_URL` to the deployed API URL including `/api`, and set `CORS_ORIGIN` to the frontend origin.
+The migration runner recognizes migrations already recorded by Prisma. If an existing database was created with schema push and has no migration history, verify and baseline its schema before running migrations.
 
-Agent generation, chat, reviews and repair use the configured OpenRouter model. Build validation and live preview use the Docker CLI and a Docker daemon on the API worker. Generated applications supply a root Dockerfile and serve HTTP on port 8080. Deploy workers that execute generated code on dedicated infrastructure. A missing runner is recorded as a validation failure. Python serves API requests independently of the generated application language.
+[Health check](http://127.0.0.1:5000/api/health) · [Interactive API docs](http://127.0.0.1:5000/docs) · [OpenAPI schema](http://127.0.0.1:5000/openapi.json)
 
----
+### 3. Start the frontend
 
-# 🔑 Environment Variables
+Open a second terminal at the repository root.
 
-Create a `.env` file inside the `server` folder.
-
-```env
-OPENROUTER_API_KEY=your_api_key
-
-OPENROUTER_MODEL=openrouter/free
-
-DATABASE_URL="postgresql://username:password@host/database?sslmode=require"
-
-JWT_SECRET=your_secret_key
+```bash
+cd client
+npm ci
+npm run dev
 ```
 
----
+Open [localhost:5173](http://localhost:5173). Vite proxies `/api` requests to port `5000`.
 
-# 🚀 Deployment
+<details>
+<summary>Model, concurrency, and validation settings</summary>
 
-Frontend:
+| Server variable | Default | Purpose |
+| --- | --- | --- |
+| `OPENROUTER_MODEL` | `openrouter/free` | Default model when a user or role has no override |
+| `OPENROUTER_FALLBACK_MODEL` | `openrouter/free` | Alternative model after an interrupted generation. Choose a different ID to enable switching. |
+| `OPENROUTER_MAX_CONCURRENCY` | `2` | Concurrent model requests per API process |
+| `AGENT_MAX_TOKENS` | `16384` | Upper bound on response tokens. Individual roles can use smaller budgets. |
+| `AGENT_FORMAT_MAX_ATTEMPTS` | `3` | Attempts to obtain a complete structured agent response |
+| `RUNNER_BUILD_TIMEOUT` | `300` | Docker build timeout in seconds |
+| `VALIDATION_AUTO_REPAIR_MAX_RETRIES` | `2` | Automatic repair attempts after a failed build |
+| `VALIDATION_ALLOW_UNVALIDATED_DOWNLOAD` | `false` | Whether source ZIP downloads can bypass validation |
 
-- Vercel
+</details>
 
-Backend:
+## How validation works
 
-- FastAPI ASGI service on Uvicorn
+Generated applications need a root `Dockerfile` and an HTTP server listening on `0.0.0.0:8080`. DevForge checks Python syntax and selected JSON manifests, builds the image, runs configured unit and integration suites, and requests `/` from the running app.
 
-Database:
+To enable both suites, include `devforge.tests.json` at the generated project root. This example assumes the image contains pytest and both test files.
 
-- PostgreSQL (Neon)
+```json
+{
+  "unit": ["python", "-m", "pytest", "-q", "tests/test_unit.py"],
+  "integration": ["python", "-m", "pytest", "-q", "tests/test_integration.py"]
+}
+```
 
----
+Each command runs in a fresh container with networking disabled. A missing suite is marked **skipped** and earns no credit. The displayed percentage counts passed checks out of five. A build can pass with skipped suites, so review the individual results before release.
 
-# 🎯 Future Improvements
+If the Docker runner is unavailable, start the engine on the API worker and select **Validate & Fix** again. If an agent failed during generation, use **Resume** when available. **Rebuild** starts over and clears the current source and run history.
 
-- 🐳 Docker support
-- 🤖 Multiple AI model selection
-- 🐙 GitHub repository generation
-- 👥 Team collaboration
-- 📜 Project versioning
-- ☁️ One-click cloud deployment
-- 🧪 Automated testing
-- 🔄 CI/CD integration
+## Testing
 
----
+Run the client checks from `client/`.
 
-# 🤝 Contributing
+```bash
+npm run lint
+npm run build
+```
 
-Contributions are welcome.
+Run the backend suite from `server/` with the virtual environment active.
 
-1. Fork the repository.
-2. Create a new branch.
-3. Commit your changes.
-4. Push the branch.
-5. Open a Pull Request.
+```bash
+python -m unittest discover -s tests -v
+```
 
----
+For API coverage, set `DEVFORGE_TEST_DATABASE_URL` to a **disposable PostgreSQL database** whose user can create schemas. Set `DEVFORGE_DOCKER_TESTS=1` to exercise a real container build, preview requests, failed validation, restore, and ZIP download. Tests that require these settings are skipped when the settings are absent.
 
-# 📄 License
+<details>
+<summary>Run the full suite with PostgreSQL and Docker</summary>
 
-This project was developed for the **Codex Hackathon**.
+**PowerShell**
 
----
+```powershell
+$env:DEVFORGE_TEST_DATABASE_URL = 'postgresql://user:password@localhost:5432/devforge_test'
+$env:DEVFORGE_DOCKER_TESTS = '1'
+python -m unittest discover -s tests -v
+```
 
-# 👨‍💻 Developer
+**macOS or Linux**
 
-**Ganesh Kumar**
+```bash
+DEVFORGE_TEST_DATABASE_URL='postgresql://user:password@localhost:5432/devforge_test' \
+DEVFORGE_DOCKER_TESTS=1 python -m unittest discover -s tests -v
+```
 
-🌐 Live Demo:
-https://devforge-ai-hazel.vercel.app/
+</details>
 
-📂 GitHub Repository:
-https://github.com/ganeshkumarbuilds/devforge-ai
+## Deployment
 
----
+### Publish a generated project
+
+After validation, open **Deploy** and review the files. The GitHub flow creates a private repository, pushes a branch, and opens a pull request. Use a token with repository and workflow permissions. The generated GitHub Actions workflow builds the image, runs configured suites, and checks the HTTP endpoint.
+
+Merge the pull request, connect the repository to Render, and review the proposed services before provisioning. The blueprint can include PostgreSQL. For an existing Render service, use its service ID and API key to view deployment history and logs, trigger a deploy, or redeploy an earlier commit.
+
+### Host DevForge itself
+
+| Component | Configuration |
+| --- | --- |
+| Frontend | Build `client/` with `npm ci` and `npm run build`. Publish `client/dist/` with an SPA fallback. Set `VITE_API_BASE_URL` to the public API URL including `/api` before building. |
+| API | Use `server/` as the service root. Install `requirements.txt`, run `python -m app.migrate`, and start `python -m uvicorn app.main:app --host 0.0.0.0 --port $PORT`. Set `CORS_ORIGIN` to the frontend origin. |
+| Database | Configure `DATABASE_URL` for PostgreSQL. DevForge uses Psycopg connection pooling. |
+| Build worker | Run the API worker on dedicated infrastructure with Docker CLI and daemon access. It executes generated code and serves previews. |
+
+## Contributing
+
+Fork the repository, create a branch, and open a pull request with the change, the checks you ran, and screenshots for visible UI changes.
+
+Built by [Ganesh Kumar](https://github.com/ganeshkumarbuilds) for the **Codex Hackathon**.

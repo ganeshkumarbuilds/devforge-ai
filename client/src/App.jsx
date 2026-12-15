@@ -1,18 +1,19 @@
-import { useEffect } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import LandingPage from './pages/LandingPage';
 import LoginPage from './pages/LoginPage';
 import RegisterPage from './pages/RegisterPage';
-import DashboardPage from './pages/DashboardPage';
-import ProjectWorkspace from './pages/ProjectWorkspace';
-import AiWorkspace from './pages/AiWorkspace';
-import AiToolsPage from './pages/AiToolsPage';
-import CodeReviewsPage from './pages/CodeReviewsPage';
-import SettingsPage from './pages/SettingsPage';
-import ProfilePage from './pages/ProfilePage';
 import NotFoundPage from './pages/NotFoundPage';
 import ProtectedRoute from './components/layout/ProtectedRoute';
 import AppShell from './components/layout/AppShell';
+
+const DashboardPage = lazy(() => import('./pages/DashboardPage'));
+const ProjectWorkspace = lazy(() => import('./pages/ProjectWorkspace'));
+const AiWorkspace = lazy(() => import('./pages/AiWorkspace'));
+const AiToolsPage = lazy(() => import('./pages/AiToolsPage'));
+const CodeReviewsPage = lazy(() => import('./pages/CodeReviewsPage'));
+const SettingsPage = lazy(() => import('./pages/SettingsPage'));
+const ProfilePage = lazy(() => import('./pages/ProfilePage'));
 
 const pageNames = {
   '/login': 'Sign in', '/register': 'Create account', '/app/dashboard': 'Dashboard',
@@ -38,7 +39,9 @@ export default function App() {
         path="/app"
         element={
           <ProtectedRoute>
-            <AppShell />
+            <Suspense fallback={<div role="status" className="p-6 text-muted">Loading workspace...</div>}>
+              <AppShell />
+            </Suspense>
           </ProtectedRoute>
         }
       >
