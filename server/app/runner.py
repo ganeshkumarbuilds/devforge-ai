@@ -1,6 +1,8 @@
 """Build and preview generated applications in Docker, separately from the API."""
 
+import base64
 import hashlib
+from urllib.parse import quote, urlsplit
 import os
 import subprocess
 import tempfile
@@ -52,11 +54,66 @@ def docker(*args, timeout=60):
     return proc.stdout.strip()
 
 
+def remote(operation, pid, **payload):
+    url = os.environ["DEVFORGE_RUNNER_URL"].rstrip("/")
+    parts = urlsplit(url)
+    token = os.getenv("DEVFORGE_RUNNER_TOKEN", "")
+    if len(token) < 32 or not parts.hostname or not (
+        parts.scheme == "https" or
+        (parts.scheme == "http" and parts.hostname in ("localhost", "127.0.0.1"))
+    ):
+        raise RuntimeError("Docker runner unavailable: check runner URL and token")
+    try:
+        response = httpx.post(
+            url + "/execute/" + operation, json={"pid": pid, **payload},
+            headers={"Authorization": "Bearer " + token}, trust_env=False,
+            timeout=7 if operation == "available" else httpx.Timeout(int(os.getenv("RUNNER_BUILD_TIMEOUT", "300")) + 180, connect=8),
+        )
+        if response.status_code == 409:
+            raise RuntimeError(response.json()["detail"])
+        response.raise_for_status()
+        return response.json()["result"]
+    except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+        raise RuntimeError("Docker runner unavailable: check worker connectivity and credentials") from exc
+
+
+def available(pid="health"):
+    try:
+        if os.getenv("DEVFORGE_RUNNER_URL"):
+            return remote("available", pid) is True
+        return bool(docker("version", "--format", "{{.Server.Version}}", timeout=5))
+    except RuntimeError:
+        return False
+
+
+def logs(pid):
+    if os.getenv("DEVFORGE_RUNNER_URL"):
+        return remote("logs", pid)
+    return docker("logs", "--tail", "500", resource(pid))
+
+
+def preview(pid, method, path, headers, params, body):
+    if os.getenv("DEVFORGE_RUNNER_URL"):
+        return remote("preview", pid, method=method, path=path, headers=headers, params=params, body=body)
+    runtime = inspect(pid)
+    if not runtime["running"]:
+        raise RuntimeError("Preview is stopped")
+    response = httpx.request(
+        method, f"http://127.0.0.1:{runtime['port']}/" + quote(path, safe="/"),
+        content=base64.b64decode(body), headers=headers, params=params,
+        timeout=15, trust_env=False,
+    )
+    return {"location": response.headers.get("location", ""), "status": response.status_code, "mime": response.headers.get("content-type", "application/octet-stream"),
+            "body": base64.b64encode(response.content).decode()}
+
+
 def resource(pid):
     return "devforge-" + hashlib.sha256(pid.encode()).hexdigest()[:32]
 
 
 def build(pid, files):
+    if os.getenv("DEVFORGE_RUNNER_URL"):
+        return remote("build", pid, files=files)
     if not any(f["path"] == "Dockerfile" for f in files):
         raise RuntimeError(
             "A root Dockerfile is required for isolated build verification"
@@ -76,6 +133,8 @@ def build(pid, files):
 
 
 def stop(pid):
+    if os.getenv("DEVFORGE_RUNNER_URL"):
+        return remote("stop", pid)
     try:
         docker("rm", "-f", resource(pid))
     except RuntimeError as exc:
@@ -84,6 +143,11 @@ def stop(pid):
 
 
 def inspect(pid):
+    if os.getenv("DEVFORGE_RUNNER_URL"):
+        try:
+            return remote("inspect", pid)
+        except RuntimeError:
+            return {"running": False, "state": "unavailable"}
     try:
         value = docker(
             "inspect",
@@ -102,6 +166,8 @@ def inspect(pid):
 
 
 def start(pid):
+    if os.getenv("DEVFORGE_RUNNER_URL"):
+        return remote("start", pid)
     current = inspect(pid)
     if current["running"]:
         return current
@@ -152,12 +218,16 @@ def start(pid):
 
 
 def restart(pid):
+    if os.getenv("DEVFORGE_RUNNER_URL"):
+        return remote("restart", pid)
     stop(pid)
     return start(pid)
 
 
 def test_command(pid, command):
     """Run the project's test command in a disposable copy of the built image."""
+    if os.getenv("DEVFORGE_RUNNER_URL"):
+        return remote("test_command", pid, command=command)
     if not isinstance(command, list) or not command or not all(
         isinstance(arg, str) and arg and "\x00" not in arg for arg in command
     ):

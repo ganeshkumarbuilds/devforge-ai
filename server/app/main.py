@@ -58,7 +58,7 @@ async def preview_preflight(request, call_next):
         return Response(status_code=204, headers={
             "Access-Control-Allow-Origin": "null",
             "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, HEAD",
-            "Access-Control-Allow-Headers": "Content-Type, Accept",
+            "Access-Control-Allow-Headers": "Content-Type, Accept, X-Preview-App-Authorization",
         })
     response = await call_next(request)
     if opaque_preview:

@@ -196,6 +196,15 @@ Open [localhost:5173](http://localhost:5173). Vite proxies `/api` requests to po
 
 ## How validation works
 
+### API hosts without Docker
+
+Run the following from the server directory on a dedicated, isolated Linux host with Python dependencies installed and a working Docker daemon. Keep database and OpenRouter credentials off this host. Restrict access to the API service, isolate generated workloads from private networks and cloud metadata, and terminate TLS at a reverse proxy with a timeout above the build limit.
+
+1. Generate a shared secret with `python -c "import secrets; print(secrets.token_urlsafe(48))"` and store it as DEVFORGE_RUNNER_TOKEN on both services.
+2. Leave DEVFORGE_RUNNER_URL unset on the Docker host. Run `python -m uvicorn app.build_worker:app --host 127.0.0.1 --port 8090` behind the proxy under a service supervisor.
+3. Set DEVFORGE_RUNNER_URL on the API to the worker's HTTPS origin and restart the API. Use one persistent worker for builds, tests and previews. HTTP is accepted only for local development on loopback.
+4. Check the dashboard worker warning and run **Validate** on an existing project to build its image on the worker. A successful local validation does not transfer images to another host.
+
 Generated applications need a root `Dockerfile` and an HTTP server listening on `0.0.0.0:8080`. DevForge checks Python syntax and selected JSON manifests, builds the image, runs configured unit and integration suites, and requests `/` from the running app.
 
 To enable both suites, include `devforge.tests.json` at the generated project root. This example assumes the image contains pytest and both test files.
@@ -209,7 +218,7 @@ To enable both suites, include `devforge.tests.json` at the generated project ro
 
 Each command runs in a fresh container with networking disabled. A missing suite is marked **skipped** and earns no credit. The displayed percentage counts passed checks out of five. A build can pass with skipped suites, so review the individual results before release.
 
-If the Docker runner is unavailable, start the engine on the API worker and select **Validate & Fix** again. If an agent failed during generation, use **Resume** when available. **Rebuild** starts over and clears the current source and run history.
+If the Docker runner is unavailable, restore the local engine or remote worker and select **Validate** again. If an agent failed during generation, use **Resume** when available. **Rebuild** starts over and clears the current source and run history.
 
 ## Testing
 

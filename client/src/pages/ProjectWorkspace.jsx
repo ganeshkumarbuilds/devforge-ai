@@ -465,6 +465,7 @@ function ProjectView({ projectId }) {
   const meta = STATUS_META[project.status] || STATUS_META.completed;
   const StatusIcon = meta.icon;
   const hasFiles = files.length > 0;
+  const workerOffline = /runner unavailable/i.test(project.validationError || "");
   const isRecovering = repairRunning || project.status === 'recovering';
 
   return (
@@ -562,7 +563,7 @@ function ProjectView({ projectId }) {
             <h2 className="font-semibold text-ink">Latest validation run</h2>
             {validation.latestRun.steps.some(step => step.name === 'Source syntax and manifests') && (
               <span className="text-sm font-medium text-ink">
-                Quality checks {validation.latestRun.steps.filter(step => step.status === 'passed').length * 20}% &middot; {validation.latestRun.steps.filter(step => step.status === 'passed').length}/5 passed
+                {workerOffline ? 'Worker offline' : 'Validation'} &middot; {validation.latestRun.steps.filter(step => step.status === 'passed').length}/5 passed
               </span>
             )}
             <span className="text-xs text-muted">Attempt {validation.latestRun.attempt} &middot; {formatDateTime(validation.latestRun.completedAt)}</span>
@@ -605,9 +606,9 @@ function ProjectView({ projectId }) {
         </Button>
         <Button variant="secondary" onClick={handleValidate} loading={validating || validationRunning} disabled={isBuilding || isRecovering || !hasFiles}>
           <Wrench className="h-4 w-4" />
-          {project.validated ? 'Re-validate' : 'Validate & Fix'}
+          {project.validated ? 'Re-validate' : 'Validate'}
         </Button>
-        <Button variant="secondary" onClick={() => setRepairOpen(true)} loading={repairing} disabled={isBuilding || isRecovering || !hasFiles || validating || validationRunning}>
+        <Button variant="secondary" onClick={() => setRepairOpen(true)} loading={repairing} disabled={workerOffline || isBuilding || isRecovering || !hasFiles || validating || validationRunning}>
           <Wand2 className="h-4 w-4" />
           Repair with AI
         </Button>
@@ -718,18 +719,20 @@ function ProjectView({ projectId }) {
         >
           <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-rose-800" />
           <div className="min-w-0 flex-1">
-            <p className="text-sm font-semibold text-rose-800">Project needs validation</p>
+            <p className="text-sm font-semibold text-rose-800">{workerOffline ? 'Build blocked by unavailable Docker worker' : 'Project needs validation'}</p>
             <p className="mt-1 text-sm break-words text-rose-800/80">
               {project.validationError || 'This project has not passed build validation and cannot be exported or previewed.'}
             </p>
             <p className="mt-1 text-xs text-rose-800/60">
-              The self-healing pipeline repairs missing files, broken imports and failing builds automatically — run Validate &amp; Fix or Repair with AI.
+               {workerOffline
+                ? 'Your files are saved. The service operator needs to restore Docker. Then select Validate to retry without regenerating the project.'
+                : 'Review the failed step, edit the source or request an AI repair, then run validation again.'}
             </p>
             <div className="mt-3 flex flex-wrap gap-2">
               <Button variant="danger" size="sm" onClick={handleValidate} loading={validating || validationRunning}>
-                <Wrench className="h-4 w-4" /> Validate &amp; Fix
+                <Wrench className="h-4 w-4" /> Validate
               </Button>
-              <Button variant="secondary" size="sm" onClick={() => setRepairOpen(true)} disabled={repairRunning || validating || validationRunning}>
+              <Button variant="secondary" size="sm" onClick={() => setRepairOpen(true)} disabled={workerOffline || repairRunning || validating || validationRunning}>
                 <Wand2 className="h-4 w-4" /> Repair with AI
               </Button>
               {validation && (
@@ -888,7 +891,7 @@ function ProjectView({ projectId }) {
             <Button variant="ghost" onClick={() => setValidationOpen(false)}>Close</Button>
             {!validation?.ok && (
               <Button variant="danger" onClick={handleValidate} loading={validating || validationRunning}>
-                <Wrench className="h-4 w-4" /> Validate &amp; Fix
+                <Wrench className="h-4 w-4" /> Validate
               </Button>
             )}
           </>

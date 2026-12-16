@@ -1,3 +1,4 @@
+import base64
 import difflib
 import hashlib
 import io
@@ -7,7 +8,6 @@ import re
 import textwrap
 import zipfile
 from datetime import timedelta
-from urllib.parse import quote
 
 import httpx
 import jwt
@@ -364,7 +364,7 @@ def preview_logs(pid: str, after: int = 0, uid=Depends(user_id)):
     with database() as conn:
         owned(conn, pid, uid)
     try:
-        output = runner.docker("logs", "--tail", "500", runner.resource(pid))
+        output = runner.logs(pid)
     except RuntimeError:
         output = ""
     return {
@@ -400,21 +400,19 @@ def forward_preview(pid, request, path, token, content):
         p = owned(conn, pid, claims["sub"])
         if not p["validated"]:
             raise HTTPException(409, "Preview requires a validated build")
-    runtime = runner.inspect(pid)
-    if not runtime["running"]:
-        raise HTTPException(503, "Preview is stopped")
+    headers = {k: v for k, v in request.headers.items() if k in ("content-type", "accept")}
+    if "x-preview-app-authorization" in request.headers:
+        headers["authorization"] = request.headers["x-preview-app-authorization"]
     try:
-        upstream = httpx.request(
-            request.method,
-            f"http://127.0.0.1:{runtime['port']}/" + quote(path, safe="/"),
-            content=content,
-            headers={k: v for k, v in request.headers.items() if k in ("content-type", "accept")},
-            params=[
-                (k, v) for k, v in request.query_params.multi_items() if k not in ("token", "inspect")
-            ],
-            timeout=15,
-            trust_env=False,
+        result = runner.preview(
+            pid, request.method, path, headers,
+            [(k, v) for k, v in request.query_params.multi_items() if k not in ("token", "inspect")],
+            base64.b64encode(content).decode(),
         )
+        upstream = httpx.Response(result["status"], headers={"content-type": result["mime"]},
+                                  content=base64.b64decode(result["body"]))
+    except RuntimeError as exc:
+        raise HTTPException(503, str(exc)) from exc
     except httpx.HTTPError:
         raise HTTPException(502, "Preview is unavailable")
     mime = upstream.headers.get("content-type", "application/octet-stream")
@@ -491,7 +489,7 @@ def forward_preview(pid, request, path, token, content):
             "X-Content-Type-Options": "nosniff",
         },
     )
-    location = upstream.headers.get("location", "")
+    location = result["location"]
     if upstream.is_redirect and location.startswith("/") and not location.startswith("//"):
         response.headers["Location"] = prefix + location.lstrip("/")
     response.set_cookie(

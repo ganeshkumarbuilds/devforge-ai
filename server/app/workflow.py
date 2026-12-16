@@ -53,7 +53,7 @@ ROLES = [
     (
         "deployment-engineer",
         "Deployment Engineer",
-        "Provide a root Dockerfile that builds and tests the project and serves the full application on port 8080. The root URL must return HTTP 200. Include test files and all dependencies for devforge.tests.json in the final image.",
+        "Use npm ci only when a lockfile is present and copied. Match Python imports to the image working directory. Use explicit SQLAlchemy drivers matching installed dependencies. Support offline tests and standalone startup without external services. Provide a root Dockerfile that builds and tests the project and serves the full application on port 8080. The root URL must return HTTP 200. Include test files and all dependencies for devforge.tests.json in the final image.",
     ),
 ]
 
@@ -407,7 +407,10 @@ def generate(pid, repair=None, retries=None, model=None, blueprint=None):
             original = dict(files)
         user_settings = project.get("settings") or {}
         base_model = resolve_role_model(user_settings, "default", model)
-        contract = stack_contract(project["stack"])
+        stack = project["stack"]
+        if (stack or "auto").lower() == "auto" and re.search(r"\bfastapi\b", project["description"], re.I) and re.search(r"\breact\b", project["description"], re.I):
+            stack = "React + FastAPI"
+        contract = stack_contract(stack)
         summaries = []
         selected = {
             "backend": "backend-engineer",

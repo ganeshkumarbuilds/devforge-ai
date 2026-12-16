@@ -47,7 +47,7 @@ def status(uid=Depends(user_id)):
         rows = conn.execute(
             'SELECT id FROM "Project" WHERE "ownerId"=%s AND status=\'running\'', (uid,)
         ).fetchall()
-    return {"ai": ai.status(), "activeBuilds": [r["id"] for r in rows]}
+    return {"runnerReady": workflow.runner.available(), "ai": ai.status(), "activeBuilds": [r["id"] for r in rows]}
 
 
 @router.get("/stats")
