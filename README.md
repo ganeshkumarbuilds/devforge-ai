@@ -1,16 +1,32 @@
-<div align="center">
+<h1 align="center">
+  <img src="screenshots/devforge-banner.svg" width="100%" alt="DevForge AI — Multi-agent development">
+</h1>
 
-# DevForge AI
+<p align="center">
+  <a href="https://devforge-ai-hazel.vercel.app/"><img alt="Open live demo" src="https://img.shields.io/badge/Open_live_demo-7054D9?style=for-the-badge&amp;logo=vercel&amp;logoColor=white"></a>
+  <a href="#quickstart"><img alt="Run locally" src="https://img.shields.io/badge/Run_locally-252B45?style=for-the-badge&amp;logo=gnubash&amp;logoColor=white"></a>
+  <a href="#architecture"><img alt="Architecture" src="https://img.shields.io/badge/Architecture-252B45?style=for-the-badge&amp;logo=mermaid&amp;logoColor=white"></a>
+</p>
 
-**Describe an app, inspect the generated code, and run it before you ship.**
+**DevForge AI** turns a plain-English brief into an application you can inspect, edit, and run. Up to eight agents plan the work, generate source files, write tests, and package the app for Docker. If a check fails, a repair agent gets the error and the relevant files.
 
-[Live demo](https://devforge-ai-hazel.vercel.app/) · [Quickstart](#quickstart) · [Architecture](#architecture) · [Testing](#testing)
+<p align="center">
+  <a href="https://github.com/ganeshkumarbuilds/devforge-ai/actions/workflows/ci.yml"><img src="https://github.com/ganeshkumarbuilds/devforge-ai/actions/workflows/ci.yml/badge.svg?branch=master" alt="DevForge CI"></a>
+  <img src="https://img.shields.io/badge/React-171C32?style=flat-square&amp;logo=react&amp;logoColor=61DAFB" alt="React">
+  <img src="https://img.shields.io/badge/Vite-171C32?style=flat-square&amp;logo=vite&amp;logoColor=B8A0FF" alt="Vite">
+  <img src="https://img.shields.io/badge/Python-171C32?style=flat-square&amp;logo=python&amp;logoColor=FFDA74" alt="Python">
+  <img src="https://img.shields.io/badge/FastAPI-171C32?style=flat-square&amp;logo=fastapi&amp;logoColor=58D8BF" alt="FastAPI">
+  <img src="https://img.shields.io/badge/PostgreSQL-171C32?style=flat-square&amp;logo=postgresql&amp;logoColor=96CAFF" alt="PostgreSQL">
+  <img src="https://img.shields.io/badge/Docker-171C32?style=flat-square&amp;logo=docker&amp;logoColor=65BBFF" alt="Docker">
+</p>
 
-</div>
+## See a build in action
 
-![DevForge AI dashboard with a project prompt, example ideas, and stack selection](screenshots/dashboard.png)
+![Illustrated counter build showing generated source files, five validation checks, and a live counter advancing from zero to two](screenshots/counter-walkthrough.svg)
 
-DevForge AI turns a plain-English brief into a working source tree. Up to eight AI agents plan the application, write code and tests, and prepare documentation and a Dockerfile. You can follow each agent’s progress, review changes, and try the result in a live preview before downloading a ZIP or opening a GitHub pull request.
+*Illustrated walkthrough of the FastAPI counter example.* In a live test, the generated Docker image left out the tests directory. After the packaging fix, an integration test caught a response-format error. A targeted repair fixed the app, and all five checks passed with the original tests.
+
+[Workspace features](#workspace-features) · [Architecture](#architecture) · [Quickstart](#quickstart) · [Testing](#testing) · [Deployment](#deployment)
 
 ## Try a first build
 
@@ -24,7 +40,9 @@ Open the [demo](https://devforge-ai-hazel.vercel.app/) or [run DevForge locally]
 4. **Versions** — Compare snapshots or restore an earlier version. Validate the current source before exporting it.
 
 <details>
-<summary>More screenshots</summary>
+<summary>Screenshot gallery · earlier interface</summary>
+
+![Project dashboard showing the prompt editor and stack choices](screenshots/dashboard.png)
 
 ![DevForge AI landing page](screenshots/landing-page.png)
 
@@ -76,11 +94,17 @@ flowchart TB
         Check -->|Retryable failure| Repair --> Check
     end
 
+    classDef app fill:#171c32,stroke:#9182e6,color:#f6f4ff
+    classDef success fill:#123d39,stroke:#56c7a5,color:#e0fff6
+    classDef agent fill:#30265f,stroke:#a895ff,color:#f6f4ff
+    class UI,API,AI,DB,GH,Render app
+    class Plan,Code,QA,Docs,Deploy,Repair agent
     API --> Plan
     API <-->|Model requests| AI
     Check -->|Passed| Ready["Live preview and ZIP export"]
     UI -->|Publish after review| GH["GitHub PR + Actions"]
     GH -->|Merge and connect| Render["Render web service + optional PostgreSQL"]
+    class Ready success
 ```
 
 The planner skips roles for explicitly scoped requests such as `frontend only`, `API only`, or `no database`. Documentation and deployment can run in parallel after QA. Completed work is saved so a failed generation can resume without repeating successful agents.
@@ -188,6 +212,8 @@ Each command runs in a fresh container with networking disabled. A missing suite
 If the Docker runner is unavailable, start the engine on the API worker and select **Validate & Fix** again. If an agent failed during generation, use **Resume** when available. **Rebuild** starts over and clears the current source and run history.
 
 ## Testing
+
+[DevForge CI](https://github.com/ganeshkumarbuilds/devforge-ai/actions/workflows/ci.yml) runs on pull requests and pushes to `master`. It builds and lints the React client and checks the API against disposable PostgreSQL and Docker services in a separate job. The model responses in CI use test fixtures, so contributors can run the suite without an OpenRouter key.
 
 Run the client checks from `client/`.
 

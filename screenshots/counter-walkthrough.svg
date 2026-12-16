@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="344" viewBox="0 0 1120 344" role="img" aria-labelledby="title desc">
+  <title id="title">Building the FastAPI counter</title>
+  <desc id="desc">A plain-English prompt produces source files, a Docker build and five validation checks. The preview button increments the counter from zero to two.</desc>
+  <style>
+    text {font-family:Inter,Segoe UI,Arial,sans-serif;fill:#eef0ff;font-size:21px}
+    .label {fill:#b9aaff;font-size:16px;font-weight:700;letter-spacing:2px}
+    .file {font:18px 'SFMono-Regular',Consolas,monospace;fill:#dde2ff}
+    .muted {font-size:17px;fill:#b6bfd7}
+    .rail {animation:trace 10s ease-in-out infinite;stroke-dasharray:840;stroke-dashoffset:0}
+    @keyframes trace {0%,5%{stroke-dashoffset:840}65%,100%{stroke-dashoffset:0}}
+    @keyframes reveal {0%,20%{opacity:.25}32%,100%{opacity:1}}
+    .check {animation:reveal 10s infinite both}
+    .number {font-weight:700;font-size:56px;text-anchor:middle}
+    .zero,.one {opacity:0}
+    .zero {animation:zero 10s infinite}
+    .one {animation:one 10s infinite}
+    .two {animation:two 10s infinite}
+    @keyframes zero {0%,69%{opacity:1}70%,100%{opacity:0}}
+    @keyframes one {0%,69%,83%,100%{opacity:0}70%,82%{opacity:1}}
+    @keyframes two {0%,82%{opacity:0}83%,100%{opacity:1}}
+    @keyframes press {0%,65%,71%,78%,85%,100%{fill:#7357dd}68%,81%{fill:#ac91ff}}
+    .button {animation:press 10s infinite}
+    @media (prefers-reduced-motion:reduce) { .rail,.check,.number,.button {animation:none} }
+  </style>
+  <rect width="1120" height="344" rx="18" fill="#0d1124"/>
+  <rect x="28" y="24" width="1064" height="60" rx="10" fill="#1b203a"/>
+  <text x="52" y="61" class="label">PROMPT</text>
+  <text x="164" y="62">Build a FastAPI counter with an Increment button and offline tests.</text>
+  <path d="M55 121H887" stroke="#313955" stroke-width="3"/>
+  <path class="rail" d="M55 121H887" stroke="#a48aff" stroke-width="3"/>
+  <circle cx="55" cy="121" r="7" fill="#c2b0ff"/><text x="47" y="161" class="label">SOURCE</text>
+  <circle cx="389" cy="121" r="7" fill="#c2b0ff"/><text x="381" y="161" class="label">VALIDATION</text>
+  <circle cx="887" cy="121" r="7" fill="#c2b0ff"/><text x="879" y="161" class="label">PREVIEW</text>
+  <text class="file" x="47" y="197">app/main.py</text>
+  <text class="file" x="47" y="225">tests/test_unit.py</text>
+  <text class="file" x="47" y="253">tests/test_integration.py</text>
+  <text class="file" x="47" y="281">devforge.tests.json</text>
+  <text class="file" x="47" y="309">Dockerfile</text>
+  <g class="check" style="animation-delay:0s" transform="translate(383 196)"><path d="m0-6 5 5 10-12" stroke="#74e6bc" stroke-width="3" fill="none"/><text x="28" class="muted">Source and manifests</text></g>
+  <g class="check" style="animation-delay:0.65s" transform="translate(383 224)"><path d="m0-6 5 5 10-12" stroke="#74e6bc" stroke-width="3" fill="none"/><text x="28" class="muted">Docker image</text></g>
+  <g class="check" style="animation-delay:1.3s" transform="translate(383 252)"><path d="m0-6 5 5 10-12" stroke="#74e6bc" stroke-width="3" fill="none"/><text x="28" class="muted">Unit tests</text></g>
+  <g class="check" style="animation-delay:1.9500000000000002s" transform="translate(383 280)"><path d="m0-6 5 5 10-12" stroke="#74e6bc" stroke-width="3" fill="none"/><text x="28" class="muted">Integration tests</text></g>
+  <g class="check" style="animation-delay:2.6s" transform="translate(383 308)"><path d="m0-6 5 5 10-12" stroke="#74e6bc" stroke-width="3" fill="none"/><text x="28" class="muted">HTTP startup</text></g>
+  <rect x="798" y="180" width="250" height="138" rx="14" fill="#191f36" stroke="#394360"/>
+  <text class="number zero" x="923" y="240">0</text>
+  <text class="number one" x="923" y="240">1</text>
+  <text class="number two" x="923" y="240">2</text>
+  <rect class="button" x="833" y="257" width="180" height="44" rx="9" fill="#7357dd"/>
+  <text x="923" y="286" text-anchor="middle">+ Increment</text>
+</svg>

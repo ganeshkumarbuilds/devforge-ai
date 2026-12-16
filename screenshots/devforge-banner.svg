@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 310" width="1200" height="310" role="img" aria-labelledby="title desc">
+  <title id="title">DevForge AI</title>
+  <desc id="desc">A stack of violet layers connected to a network on a navy background.</desc>
+  <defs>
+    <radialGradient id="night" cx="77%" cy="40%" r="70%">
+      <stop stop-color="#302464"/><stop offset=".55" stop-color="#141631"/><stop offset="1" stop-color="#0b1022"/>
+    </radialGradient>
+    <linearGradient id="top" x2="0.9" y2="1">
+      <stop stop-color="#d0c6ff"/><stop offset=".44" stop-color="#9c89ff"/><stop offset="1" stop-color="#6850f2"/>
+    </linearGradient>
+    <linearGradient id="edge"><stop stop-color="#4731aa"/><stop offset=".5" stop-color="#927afe"/><stop offset="1" stop-color="#4b38b9"/></linearGradient>
+    <pattern id="grid" width="96" height="48" patternUnits="userSpaceOnUse">
+      <path d="M0 24 48 0l48 24-48 24Z" fill="none" stroke="#a399ff" stroke-opacity=".12"/>
+    </pattern>
+    <g id="layer" stroke-linejoin="round">
+      <path d="M-130 0v13L0 78l130-65V0" fill="url(#edge)" stroke="#ad9dff"/>
+      <path d="M-130 0 0-65 130 0 0 65Z" fill="url(#top)" stroke="#e6e0ff" stroke-width="2"/>
+    </g>
+  </defs>
+  <rect width="1200" height="310" rx="21" fill="url(#night)"/>
+  <path fill="url(#grid)" d="M576 0h624v310H576z"/>
+  <g fill="none" stroke="#9483fb" stroke-width="2">
+    <path d="M621 79h65l129 65m-180 88h72l128-64m163-38 116-58h43m-162 113 97 49h68"/>
+    <path d="m732 12 88 44m200 186 99 50M710 297l100-50m224-207 56-28" opacity=".45"/>
+  </g>
+  <g fill="#c6bcff" stroke="#554a9b" stroke-width="5">
+    <circle cx="621" cy="79" r="7"/><circle cx="635" cy="232" r="7"/>
+    <circle cx="1157" cy="72" r="7"/><circle cx="1160" cy="234" r="7"/>
+  </g>
+  <use href="#layer" x="909" y="202" opacity=".48"/>
+  <use href="#layer" x="909" y="151" opacity=".8"/>
+  <use href="#layer" x="909" y="100"/>
+  <path d="m879 87-26 13 26 13m60-26 26 13-26 13m-19-33-22 40" fill="none" stroke="#fff" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+  <g font-family="Inter,Segoe UI,Arial,sans-serif">
+    <text x="69" y="91" fill="#b6adfa" font-size="18" letter-spacing="4" font-weight="600">MULTI-AGENT DEVELOPMENT</text>
+    <text x="63" y="186" font-size="90" font-weight="750" letter-spacing="-4" fill="#fafaff">DevForge <tspan fill="#ae9aff">AI</tspan></text>
+    <text x="69" y="238" fill="#d5d9ed" font-size="27">From a prompt to a tested application.</text>
+  </g>
+</svg>
