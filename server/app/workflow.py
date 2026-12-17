@@ -1,6 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
 import re
-import ast
 import json
 import os
 from pathlib import PurePosixPath
@@ -10,7 +9,8 @@ from fastapi import HTTPException
 from fastapi.encoders import jsonable_encoder
 from psycopg.types.json import Jsonb
 
-from . import analyzer, runner
+from . import analyzer, runner, source_checks
+from .source_checks import syntax as check_source
 from .ai import InterruptedGeneration, deltas, parse_json_payload, status
 from .db import database, insert, now
 
@@ -43,12 +43,12 @@ ROLES = [
     (
         "qa-engineer",
         "QA Engineer",
-        "Review the implementation, fix integration defects and write runnable unit and integration tests. Add root devforge.tests.json with unit and integration keys, each an argv array executable offline in the final Docker image, for example {\"unit\":[\"python\",\"-m\",\"unittest\",\"tests.test_unit\"]}.",
+        "Review the implementation, fix integration defects and write runnable unit and integration tests. Add root devforge.tests.json with unit and integration keys, each an argv array executable offline from the repository root, for example {\"unit\":[\"python\",\"-m\",\"unittest\",\"tests.test_unit\"]}.",
     ),
     (
         "documentation-engineer",
         "Documentation Engineer",
-        "Write README.md with setup, testing and usage instructions.",
+        "Write README.md with local setup, dependency installation, environment variables, testing and usage instructions that work without Docker.",
     ),
     (
         "deployment-engineer",
@@ -62,14 +62,14 @@ def stack_contract(stack):
     """Give agents an explicit, conventional destination for each stack."""
     value = (stack or "").lower()
     if "fastapi" in value and any(token in value for token in ("react", "vite", "next")):
-        return {"layout": "client/ web app, server/ FastAPI service, root Dockerfile", "required": ["client/package.json", "client/src/", "server/requirements.txt", "server/app/main.py", "Dockerfile", "README.md"]}
+        return {"layout": "client/ web app, server/ FastAPI service", "required": ["client/package.json", "client/src/", "server/requirements.txt", "server/app/main.py", "README.md"]}
     if "next" in value:
-        return {"layout": "Next.js application at repository root", "required": ["package.json", "app/", "Dockerfile", "README.md"]}
+        return {"layout": "Next.js application at repository root", "required": ["package.json", "app/", "README.md"]}
     if "fastapi" in value or "python" in value:
-        return {"layout": "FastAPI application at repository root", "required": ["requirements.txt", "app/main.py", "Dockerfile", "README.md"]}
+        return {"layout": "FastAPI application at repository root", "required": ["requirements.txt", "app/main.py", "README.md"]}
     if any(token in value for token in ("react", "vite", "typescript", "javascript")):
-        return {"layout": "web application at repository root", "required": ["package.json", "src/", "Dockerfile", "README.md"]}
-    return {"layout": "conventional requested-stack repository", "required": ["Dockerfile", "README.md"]}
+        return {"layout": "web application at repository root", "required": ["package.json", "src/", "README.md"]}
+    return {"layout": "conventional requested-stack repository", "required": ["README.md"]}
 
 
 def source(conn, pid):
@@ -179,6 +179,8 @@ def run_agent(messages, on_delta=None, on_retry=None, model=None, *, role=None, 
                     on_delta(delta, attempt)
             result = parse_agent_result("".join(chunks))
             paths = {normalize_ai_path(f["path"]) for f in result["files"] if f["content"].strip()}
+            if role in ("frontend-engineer", "backend-engineer") and not paths:
+                raise ValueError("Missing implementation files")
             if required and required not in paths:
                 raise ValueError(f"Missing nonempty {required}")
             return result
@@ -235,20 +237,6 @@ def context_files(files, role, error=None):
     return {path: files[path][:2800] for path in ordered[:limit]}
 
 
-def check_source(files):
-    for file in files:
-        path, content = file["path"], file["content"]
-        try:
-            if path.endswith(".py"):
-                ast.parse(content, filename=path)
-            elif PurePosixPath(path).name in ("package.json", "devforge.tests.json"):
-                value = json.loads(content)
-                if not isinstance(value, dict):
-                    raise ValueError("Expected a JSON object")
-        except (SyntaxError, ValueError) as exc:
-            raise ValueError(f"{path}: {exc}") from exc
-
-
 def align_test_files(files):
     """Resolve Python test paths against the generated source before packaging."""
     manifest = files.get("devforge.tests.json")
@@ -279,8 +267,13 @@ def align_test_files(files):
     return changes
 
 
-def validation_checks(pid, files):
-    yield "Source syntax and manifests", lambda: check_source(files)
+def validation_checks(pid, files, runtime=False):
+    imports = []
+    yield "Application files", lambda: source_checks.check_files(files)
+    yield "Source syntax and manifests", lambda: check_source(files, imports)
+    yield "Relative imports", lambda: source_checks.check_imports(files, imports)
+    if not runtime:
+        return
     yield "Isolated image build", lambda: runner.build(pid, files)
     manifest = next((f["content"] for f in files if f["path"] == "devforge.tests.json"), "{}")
     for suite in ("unit", "integration"):
@@ -306,10 +299,10 @@ def repair_role(message):
     return "qa-engineer"
 
 
-def validate(pid):
+def validate(pid, runtime=False):
     with database() as conn:
         project = conn.execute(
-            'UPDATE "Project" SET status=\'validating\',validated=false,"validationStatus"=\'running\',"validationAttempts"="validationAttempts"+1,"updatedAt"=now() WHERE id=%s RETURNING *',
+            'UPDATE "Project" SET status=\'validating\',validated=false,error=NULL,"validationStatus"=\'running\',"validationAttempts"="validationAttempts"+1,"updatedAt"=now() WHERE id=%s RETURNING *',
             (pid,),
         ).fetchone()
         files = source(conn, pid)
@@ -322,7 +315,7 @@ def validate(pid):
         )
     error = None
     steps = []
-    for name, action in validation_checks(pid, files):
+    for name, action in validation_checks(pid, files, runtime):
         skipped = False
         started = monotonic()
         try:
@@ -351,7 +344,11 @@ def validate(pid):
         if error:
             break
     with database() as conn:
-        state = "failed" if error else "passed"
+        # Only a real image build and HTTP startup can authorize runtime previews.
+        verified = runtime and not error
+        state = "failed" if error else "passed" if verified else "source_checked"
+        if error and runtime and any(step["name"] == "Isolated image build" for step in steps):
+            state = "runtime_failed"
         conn.execute(
             'UPDATE "ValidationRun" SET status=%s,error=%s,"completedAt"=now() WHERE id=%s',
             (state, error, run["id"]),
@@ -359,8 +356,8 @@ def validate(pid):
         conn.execute(
             'UPDATE "Project" SET status=%s,validated=%s,"validationStatus"=%s,"validationError"=%s,"updatedAt"=now() WHERE id=%s',
             (
-                "validation_failed" if error else "completed",
-                not error,
+                "validation_failed" if state == "failed" else "completed",
+                verified,
                 state,
                 error,
                 pid,
@@ -368,6 +365,8 @@ def validate(pid):
         )
     return {
         "ok": not error,
+        "validated": verified,
+        "validationStatus": state,
         "attempts": run["attempt"],
         "issues": [{"title": "Validation failed", "detail": error}] if error else [],
         "logs": [s["message"] for s in steps],
@@ -382,9 +381,20 @@ def resolve_role_model(settings, role, override=None):
     return status()["model"]
 
 
+def standalone_html(project):
+    text = project["description"].lower()
+    return bool(project["stack"].lower() in ("auto", "html", "html/css/js")
+            and re.search(r"\b(?:single[- ]file html|(?:one|single|standalone) (?:index\.)?html file)\b", text)
+            and not re.search(r"\b(?:docker|fastapi|express|react|angular|vue|django)\b", text))
+
+
 def planned_roles(project):
+    if standalone_html(project):
+        return ["frontend-engineer"]
     scope = (project["stack"] + " " + project["description"]).lower()
     skip = set()
+    if not re.search(r"\bdocker(?:file)?\b", scope) or re.search(r"\b(?:no|without) docker", scope):
+        skip.add("deployment-engineer")
     if any(t in scope for t in ("frontend only", "frontend-only", "static site", "static landing page")):
         skip.update(("database-engineer", "backend-engineer"))
     elif any(t in scope for t in ("backend only", "backend-only", "api only", "api-only")):
@@ -411,6 +421,8 @@ def generate(pid, repair=None, retries=None, model=None, blueprint=None):
         if (stack or "auto").lower() == "auto" and re.search(r"\bfastapi\b", project["description"], re.I) and re.search(r"\breact\b", project["description"], re.I):
             stack = "React + FastAPI"
         contract = stack_contract(stack)
+        if standalone_html(project):
+            contract = {"layout": "One self-contained index.html with inline CSS and JavaScript, offline, no external assets, no network or storage required.", "required": ["index.html"]}
         summaries = []
         selected = {
             "backend": "backend-engineer",
@@ -419,18 +431,18 @@ def generate(pid, repair=None, retries=None, model=None, blueprint=None):
             "deployment": "deployment-engineer",
             "database": "database-engineer",
         }
-        roles = ROLES
+        planned = planned_roles(project)
+        roles = [r for r in ROLES if r[0] in planned or (repair and selected.get(repair["area"]) == r[0])]
         if repair and repair.get("automatic"):
-            roles = [(repair_role(project.get("validationError") or ""), "Build repair",
-                      "Fix the reported validation error. Preserve all existing test assertions and expected behavior. Change only affected files, including "
-                      "the root Dockerfile if needed. Serve HTTP 200 at / on 0.0.0.0:8080.")]
+            roles = [("frontend-engineer" if standalone_html(project) else repair_role(project.get("validationError") or ""), "Build repair",
+                      "Fix the reported validation error. Preserve all existing test assertions and expected behavior. Change only affected files. Keep setup simple and runnable locally.")]
         if repair and repair["area"] in selected:
             roles = [item for item in roles if item[0] == selected[repair["area"]]]
         elif not repair:
             plan = project.get("buildPlan")
             with database() as conn:
                 if not plan:
-                    plan = {"model": model, "blueprint": blueprint, "roles": planned_roles(project)}
+                    plan = {"model": model, "blueprint": blueprint, "roles": planned}
                     conn.execute('UPDATE "Project" SET "buildPlan"=%s WHERE id=%s', (Jsonb(plan), pid))
                 done = conn.execute(
                     """SELECT role,output FROM "AgentRun" WHERE "projectId"=%s
@@ -470,6 +482,8 @@ def generate(pid, repair=None, retries=None, model=None, blueprint=None):
                     task += " Put the concise plan and API contracts in summary. Return files: []."
                 if role == "documentation-engineer":
                     task += " Only return README.md."
+                if role in ("frontend-engineer", "backend-engineer", "database-engineer"):
+                    task += " Return working implementation files, not a plan. Match the actual API paths, data types and package names. Include all imports and dependencies. Do not generate Docker files."
                 if role == "deployment-engineer":
                     task += " Leave README.md to the documentation agent."
                 spec = {
@@ -536,6 +550,8 @@ def generate(pid, repair=None, retries=None, model=None, blueprint=None):
                         log(conn, pid, detail, role, "warn", agent_id)
 
                 required = {"deployment-engineer": "Dockerfile", "documentation-engineer": "README.md"}.get(role)
+                if standalone_html(project) and role == "frontend-engineer":
+                    required = "index.html"
                 result = run_agent(
                     messages, save_progress, save_format_retry, model=role_model, role=role,
                     required=required if not files.get(required, "").strip() else None,
@@ -562,7 +578,7 @@ def generate(pid, repair=None, retries=None, model=None, blueprint=None):
                             continue
                         save_file(conn, pid, normalized, f["content"])
                         changes[normalized] = f["content"]
-                    if role == "product-manager" and result.get("title"):
+                    if (role == "product-manager" or (standalone_html(project) and not repair)) and result.get("title"):
                         conn.execute(
                             'UPDATE "Project" SET title=%s WHERE id=%s',
                             (str(result["title"])[:80], pid),
@@ -604,6 +620,13 @@ def generate(pid, repair=None, retries=None, model=None, blueprint=None):
             for _, changes in results:
                 files.update(changes)
         with database() as conn:
+            if standalone_html(project) and "index.html" in files and "README.md" not in files:
+                files["README.md"] = "# Local preview\n\nOpen index.html in a browser. No installation is required.\n"
+                save_file(conn, pid, "README.md", files["README.md"])
+            conn.execute(
+                """UPDATE "Project" SET title=%s WHERE id=%s AND title='Generating project'""",
+                (project["description"].strip()[:80], pid),
+            )
             for path, content in align_test_files(files).items():
                 save_file(conn, pid, path, content)
                 files[path] = content
@@ -751,7 +774,7 @@ def iterate_project(pid, instruction, target_area="all", model=None):
                     model=chosen_model,
                 )
             conn.execute(
-                'UPDATE "Project" SET status=\'completed\',validated=false,"validationStatus"=\'none\',"updatedAt"=now() WHERE id=%s',
+                'UPDATE "Project" SET status=\'validating\',validated=false,"validationStatus"=\'none\',"updatedAt"=now() WHERE id=%s',
                 (pid,),
             )
             log(
@@ -761,6 +784,7 @@ def iterate_project(pid, instruction, target_area="all", model=None):
                 "iterator",
                 "success",
             )
+        validate(pid)
     except Exception as exc:
         error = (
             str(exc)[:2000]

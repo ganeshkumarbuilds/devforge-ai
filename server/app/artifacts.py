@@ -66,6 +66,7 @@ def archive(files, project=None):
             "format": "devforge-project-handoff/v1",
             "project": {"title": project["title"], "stack": project["stack"]},
             "validated": bool(project["validated"]),
+            "validationStatus": project.get("validationStatus", "none"),
             "files": [
                 {"path": f["path"], "sha256": hashlib.sha256(f["content"].encode()).hexdigest()}
                 for f in files
@@ -99,6 +100,7 @@ def download(pid: str, uid=Depends(user_id)):
         idle(p)
         if (
             not p["validated"]
+            and not (p["status"] == "completed" and p["validationStatus"] in ("source_checked", "runtime_failed"))
             and os.getenv("VALIDATION_ALLOW_UNVALIDATED_DOWNLOAD", "false").lower()
             != "true"
         ):
@@ -107,7 +109,7 @@ def download(pid: str, uid=Depends(user_id)):
             raise HTTPException(
                 409,
                 {
-                    "error": "Run validation before exporting source",
+                    "error": "Check the current source before exporting",
                     "details": {
                         "kind": "validation",
                         "report": jsonable_encoder(report(conn, p)),

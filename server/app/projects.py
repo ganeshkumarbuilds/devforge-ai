@@ -47,7 +47,7 @@ def status(uid=Depends(user_id)):
         rows = conn.execute(
             'SELECT id FROM "Project" WHERE "ownerId"=%s AND status=\'running\'', (uid,)
         ).fetchall()
-    return {"runnerReady": workflow.runner.available(), "ai": ai.status(), "activeBuilds": [r["id"] for r in rows]}
+    return {"validationMode": "source", "ai": ai.status(), "activeBuilds": [r["id"] for r in rows]}
 
 
 @router.get("/stats")
@@ -168,7 +168,7 @@ def report(conn, p):
             "validationStatus": p["validationStatus"],
         },
         "latestRun": run,
-        "ok": p["validated"],
+        "ok": p["validated"] or p["validationStatus"] == "source_checked",
         "attempts": p["validationAttempts"],
         "issues": [{"title": "Validation failed", "detail": p["validationError"]}]
         if p["validationError"]
@@ -292,14 +292,19 @@ def rebuild(pid: str, tasks: BackgroundTasks, uid=Depends(user_id)):
 
 
 @router.post("/{pid}/validate")
-def validate(pid: str, uid=Depends(user_id)):
+def validate(pid: str, runtime: bool = False, uid=Depends(user_id)):
     with database() as conn:
         idle(owned(conn, pid, uid, True))
+        if runtime:
+            if not any(f["path"] == "Dockerfile" for f in workflow.source(conn, pid)):
+                raise HTTPException(409, "Runtime checks need a root Dockerfile. Source checks and ZIP export work without it.")
+            if not workflow.runner.available():
+                raise HTTPException(503, "Runtime preview is unavailable. You can still check and download source.")
         conn.execute(
             "UPDATE \"Project\" SET status='validating',validated=false WHERE id=%s",
             (pid,),
         )
-    return workflow.validate(pid)
+    return workflow.validate(pid, runtime=runtime)
 
 
 @router.post("/{pid}/repair", status_code=202)
@@ -374,7 +379,7 @@ def upsert_file(pid: str, data: dict, uid=Depends(user_id)):
                 workflow.snapshot(conn, project, notes=f"Before editing {safe_path}")
         workflow.save_file(conn, pid, safe_path, content)
         conn.execute(
-            'UPDATE "Project" SET validated=false,"validationStatus"=\'none\',"updatedAt"=now() WHERE id=%s',
+            'UPDATE "Project" SET validated=false,"validationStatus"=\'none\',"validationError"=NULL,"updatedAt"=now() WHERE id=%s',
             (pid,),
         )
         workflow.log(conn, pid, f"Saved file {safe_path}", "editor", "info")
@@ -406,7 +411,7 @@ def delete_file(pid: str, path: str = Query(..., min_length=1), uid=Depends(user
         if not res.rowcount:
             raise HTTPException(404, "File not found")
         conn.execute(
-            'UPDATE "Project" SET validated=false,"validationStatus"=\'none\',"updatedAt"=now() WHERE id=%s',
+            'UPDATE "Project" SET validated=false,"validationStatus"=\'none\',"validationError"=NULL,"updatedAt"=now() WHERE id=%s',
             (pid,),
         )
         workflow.log(conn, pid, f"Deleted file {safe_path}", "editor", "warn")

@@ -12,7 +12,11 @@ export function ProjectCard({ project, index = 0, onDelete, onToggleFavorite }) 
   const status = project.status;
   const busy = status === 'running' || status === 'validating' || status === 'recovering';
   const tone = status === 'completed' ? 'green' : busy ? 'accent' : status === 'failed' || status === 'validation_failed' ? 'red' : 'slate';
-  const label = projectStatusLabel(status);
+  const label = status === 'completed' && project.validationStatus === 'source_checked'
+    ? 'Source checked'
+    : status === 'validation_failed' && /runner unavailable/i.test(project.validationError || '')
+      ? 'Check source'
+      : projectStatusLabel(status);
   const icon = busy ? (
     <Loader2 className="h-5 w-5 animate-spin" />
   ) : status === 'failed' ? (

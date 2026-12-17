@@ -17,7 +17,7 @@ export const projectsApi = {
   remove: (id) => apiFetch(`/projects/${id}`, { method: 'DELETE' }),
   resume: (id) => apiFetch('/projects/' + id + '/resume', { method: 'POST' }),
   rebuild: (id) => apiFetch(`/projects/${id}/rebuild`, { method: 'POST' }),
-  validate: (id) => apiFetch(`/projects/${id}/validate`, { method: 'POST', timeout: 600000 }),
+  validate: (id, runtime = false) => apiFetch(`/projects/${id}/validate?runtime=${runtime}`, { method: 'POST', timeout: 600000 }),
   repair: (id, area, model) => apiFetch(`/projects/${id}/repair`, { method: 'POST', body: { area, model }, timeout: 20000 }),
   iterate: (id, data) => apiFetch(`/projects/${id}/iterate`, { method: 'POST', body: data, timeout: 20000 }),
   saveFile: (id, path, content, base) => apiFetch(`/projects/${id}/files`, { method: 'PUT', body: { path, content, base } }),

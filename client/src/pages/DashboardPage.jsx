@@ -51,7 +51,6 @@ export default function DashboardPage() {
   const [generating, setGenerating] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleting, setDeleting] = useState(false);
-  const [runnerReady, setRunnerReady] = useState(null);
   const [aiReady, setAiReady] = useState(true);
   const [stats, setStats] = useState(null);
   const [search, setSearch] = useState('');
@@ -77,14 +76,6 @@ export default function DashboardPage() {
       setAiReady(false);
     }
   }, 10000, { immediate: true });
-
-  usePolling(async () => {
-    try {
-      setRunnerReady((await projectsApi.status()).runnerReady);
-    } catch {
-      setRunnerReady(null);
-    }
-  }, 30000, { immediate: true });
 
   const filtered = useMemo(() => {
     let list = projects;
@@ -163,16 +154,11 @@ export default function DashboardPage() {
         >
           Welcome back, {firstName}
         </motion.h1>
-        <p className="text-sm text-muted">Describe an app and watch your AI engineering team build it.</p>
+        <p className="text-sm text-muted">Describe your app, review the source checks and download the project ZIP.</p>
       </div>
 
       {/* Generate */}
       <motion.div initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.05 }}>
-        {runnerReady === false && (
-          <p role="alert" className="mb-4 rounded-xl border border-amber-300 bg-amber-50 p-4 text-amber-900">
-            The Docker worker is offline. You can generate source files, but builds, ZIP downloads for new projects and previews require Docker. Wait for it to reconnect to avoid spending AI credits on an unverified build.
-          </p>
-        )}
         <PromptEditor onSubmit={handleGenerate} loading={generating} disabled={!aiReady} />
       </motion.div>
 

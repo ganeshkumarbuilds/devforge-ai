@@ -3,13 +3,13 @@ import { CheckCircle2, XCircle, Loader2, Bot } from 'lucide-react';
 import { AGENTS, agentMeta } from '../../lib/agents';
 import { cn } from '../../lib/utils';
 
-export default function ProgressTimeline({ agents }) {
+export default function ProgressTimeline({ agents, roles = [] }) {
   const reducedMotion = useReducedMotion();
   const byRole = new Map((agents || []).map(agent => [agent.role, agent]));
-  const stages = AGENTS.map(meta => byRole.get(meta.role) || {
+  const stages = AGENTS.filter(meta => byRole.has(meta.role) || roles.includes(meta.role)).map(meta => byRole.get(meta.role) || {
     ...meta, id: meta.role, status: 'pending', progress: 0,
   });
-  const progress = stages.reduce((sum, stage) => sum + (stage.progress || 0), 0) / stages.length;
+  const progress = stages.reduce((sum, stage) => sum + (stage.progress || 0), 0) / Math.max(stages.length, 1);
   const done = stages.filter((a) => a.status === 'completed').length;
   const failed = stages.filter((a) => a.status === 'failed').length;
 

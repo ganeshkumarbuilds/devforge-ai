@@ -10,7 +10,7 @@ class AgentResponseTest(unittest.TestCase):
         contract = workflow.stack_contract("React + Vite, FastAPI, PostgreSQL")
         self.assertIn("client/package.json", contract["required"])
         self.assertIn("server/app/main.py", contract["required"])
-        self.assertIn("Dockerfile", contract["required"])
+        self.assertNotIn("Dockerfile", contract["required"])
 
     def test_parses_fenced_json_and_json_with_leading_commentary(self):
         result = {
@@ -79,8 +79,29 @@ class AgentResponseTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "main.py"):
             workflow.check_source([{"path": "main.py", "content": "def (:"}])
         self.assertEqual(workflow.repair_role("main.py: syntax error"), "backend-engineer")
-        checks = dict(workflow.validation_checks("test", []))
+        checks = dict(workflow.validation_checks("test", [], runtime=True))
         self.assertEqual(checks["Unit tests"](), "skipped")
+
+    def test_source_checks_reject_broken_projects_without_running_commands(self):
+        def check(source):
+            files = [{"path": path, "content": content} for path, content in source.items()]
+            for _, action in workflow.validation_checks("local", files):
+                action()
+
+        with patch.object(workflow.runner, "docker", side_effect=AssertionError("Docker called")):
+            check({"src/App.tsx": "import {n} from './model.js'; export default () => <div>{n}</div>",
+                   "src/model.ts": "export const n: number = 3"})
+            check({"index.html": "<h1>Hello</h1>"})
+            for source, error in [
+                ({"README.md": "Plan", "tests/test_add.py": "pass"}, "application source"),
+                ({"src/App.jsx": "export default () => <div>"}, "Syntax error"),
+                ({"main.py": "from .missing import x"}, "missing relative import"),
+                ({"src/a.js": "import './absent.js'"}, "absent.js"),
+                ({"package.json": "[]", "app.js": "const a=1"}, "package.json"),
+                ({"app.py": "return 42"}, "app.py"),
+            ]:
+                with self.subTest(source=source), self.assertRaisesRegex(ValueError, error):
+                    check(source)
 
     def test_planner_expands_budget_only_after_truncation(self):
         replies = [workflow.InterruptedGeneration("Model reached its output limit"),

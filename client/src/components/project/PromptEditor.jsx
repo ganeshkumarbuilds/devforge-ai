@@ -300,7 +300,7 @@ export default function PromptEditor({ onSubmit, loading, disabled, compact = fa
           <input className="input-field mt-2" value={customStack} maxLength={100}
             placeholder="For example, Vue with FastAPI and PostgreSQL"
             onChange={event => setCustomStack(event.target.value)} />
-          <span className="mt-1 block text-xs text-muted">Generation follows this request. Build verification runs the generated Dockerfile and checks the application on port 8080.</span>
+          <span className="mt-1 block text-xs text-muted">Include your preferred framework, database and setup requirements.</span>
         </label>
       )}
       <p className="mt-3 text-xs text-muted">

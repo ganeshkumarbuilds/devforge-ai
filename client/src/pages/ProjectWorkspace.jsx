@@ -244,7 +244,7 @@ function ProjectView({ projectId }) {
       if (err.details && err.details.kind === 'validation') {
         setValidation(err.details.report);
         setValidationOpen(true);
-        toast.error('Validation required', 'This project must pass build validation before it can be exported.');
+        toast.error('Validation required', 'Run Check source before downloading this ZIP.');
       } else {
         toast.error('Download failed', err.message);
       }
@@ -253,18 +253,20 @@ function ProjectView({ projectId }) {
     }
   };
 
-  const handleValidate = async () => {
+  const handleValidate = async (runtime = false) => {
     if (validating || validationRunning) return;
     setValidating(true);
     setValidationRunning(true);
     try {
-      const data = await projectsApi.validate(projectId);
+      const data = await projectsApi.validate(projectId, runtime);
       setValidation(data);
-      const notify = data.skipped ? toast.info : data.ok ? toast.success : toast.error;
-      notify(
-        data.skipped ? 'Validation skipped' : data.ok ? 'Validation passed' : 'Validation failed',
-        data.skipped ? 'Automated validation is disabled on this server.' : data.ok ? 'The generated image built and returned a successful HTTP response.' : 'See the validation report below for what still needs fixing.'
-      );
+      if (!data.ok) {
+        toast.error('Check failed', data.issues?.[0]?.detail || 'See the latest report.');
+      } else if (data.validated) {
+        toast.success('Runtime checked', 'The app started and responded to an HTTP request.');
+      } else {
+        toast.success('Source checked', 'You can now download the ZIP. Runtime tests were not run.');
+      }
     } catch (err) {
       toast.error('Validation failed', err.message);
     } finally {
@@ -465,7 +467,13 @@ function ProjectView({ projectId }) {
   const meta = STATUS_META[project.status] || STATUS_META.completed;
   const StatusIcon = meta.icon;
   const hasFiles = files.length > 0;
-  const workerOffline = /runner unavailable/i.test(project.validationError || "");
+  const workerOffline = project.validationStatus === 'failed' && /runner unavailable/i.test(project.validationError || '');
+  const sourceChecked = project.validationStatus === 'source_checked';
+  const runtimeFailed = project.validationStatus === 'runtime_failed';
+  const exportable = project.validated || sourceChecked || runtimeFailed;
+  const hasDockerfile = files.some(file => file.path === 'Dockerfile');
+  const page = files.find(file => file.path === 'index.html');
+  const standalone = page && !/<(?:script|link)\b[^>]*\b(?:src|href)\s*=/i.test(page.content);
   const isRecovering = repairRunning || project.status === 'recovering';
 
   return (
@@ -531,8 +539,10 @@ function ProjectView({ projectId }) {
           {project.validated ? (
             <Badge tone="green">
               <ShieldCheck className="mr-1 h-3.5 w-3.5" />
-              Validated
+              Runtime checked
             </Badge>
+          ) : sourceChecked || runtimeFailed ? (
+            <Badge tone="blue">Source checked</Badge>
           ) : isRecovering ? (
             <Badge tone="violet">
               <Wand2 className="mr-1 h-3.5 w-3.5 animate-pulse" />
@@ -541,7 +551,7 @@ function ProjectView({ projectId }) {
           ) : project.validationStatus === 'failed' ? (
             <Badge tone="red">
               <ShieldAlert className="mr-1 h-3.5 w-3.5" />
-              Needs validation
+              Check source
             </Badge>
           ) : validationRunning || validating ? (
             <Badge tone="amber">
@@ -557,15 +567,14 @@ function ProjectView({ projectId }) {
         </div>
       </div>
 
-      {validation?.latestRun && (
+      {validation?.latestRun && project.validationStatus !== 'none' && (
         <section className="card-surface p-5">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h2 className="font-semibold text-ink">Latest validation run</h2>
-            {validation.latestRun.steps.some(step => step.name === 'Source syntax and manifests') && (
-              <span className="text-sm font-medium text-ink">
-                {workerOffline ? 'Worker offline' : 'Validation'} &middot; {validation.latestRun.steps.filter(step => step.status === 'passed').length}/5 passed
-              </span>
-            )}
+            <span className="text-sm font-medium text-ink">
+              {validation.latestRun.steps.filter(step => step.status === 'passed').length} passed
+              {validation.latestRun.steps.some(step => step.status === 'skipped') && ' (some checks skipped)'}
+            </span>
             <span className="text-xs text-muted">Attempt {validation.latestRun.attempt} &middot; {formatDateTime(validation.latestRun.completedAt)}</span>
           </div>
           <ol className="mt-3 divide-y divide-line">
@@ -576,11 +585,17 @@ function ProjectView({ projectId }) {
               </li>
             ))}
           </ol>
+          {sourceChecked && <p className="mt-3 text-sm text-muted">
+            Source checks passed. Download the ZIP and follow README.md to run the app and tests. Runtime tests have not run.
+          </p>}
+          {runtimeFailed && <p className="mt-3 text-sm text-rose-800">
+            Source is available. Runtime check failed. {project.validationError}
+          </p>}
         </section>
       )}
       {/* Action bar */}
       <div className="flex flex-wrap items-center gap-2">
-        <Button onClick={handleDownloadZip} loading={busyAction === 'zip'} disabled={!hasFiles || ['running', 'recovering', 'validating'].includes(project.status)}>
+        <Button onClick={handleDownloadZip} loading={busyAction === 'zip'} disabled={!exportable || !hasFiles || ['running', 'recovering', 'validating'].includes(project.status)}>
           <Download className="h-4 w-4" />
           Download ZIP
         </Button>
@@ -604,9 +619,9 @@ function ProjectView({ projectId }) {
           <RefreshCw className={cn('h-4 w-4', isBuilding && 'animate-spin')} />
           Rebuild
         </Button>
-        <Button variant="secondary" onClick={handleValidate} loading={validating || validationRunning} disabled={isBuilding || isRecovering || !hasFiles}>
+        <Button variant="secondary" onClick={() => handleValidate()} loading={validating || validationRunning} disabled={isBuilding || isRecovering || !hasFiles}>
           <Wrench className="h-4 w-4" />
-          {project.validated ? 'Re-validate' : 'Validate'}
+          Check source
         </Button>
         <Button variant="secondary" onClick={() => setRepairOpen(true)} loading={repairing} disabled={workerOffline || isBuilding || isRecovering || !hasFiles || validating || validationRunning}>
           <Wand2 className="h-4 w-4" />
@@ -687,7 +702,7 @@ function ProjectView({ projectId }) {
           <div className="min-w-0 flex-1">
             <p className="text-sm font-semibold text-amber-800">Build validation in progress</p>
             <p className="truncate text-xs text-amber-800/70">
-              Installing dependencies, building the frontend and booting the backend. This can take a few minutes.
+              Results will appear as each check finishes.
             </p>
           </div>
         </motion.div>
@@ -719,18 +734,18 @@ function ProjectView({ projectId }) {
         >
           <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-rose-800" />
           <div className="min-w-0 flex-1">
-            <p className="text-sm font-semibold text-rose-800">{workerOffline ? 'Build blocked by unavailable Docker worker' : 'Project needs validation'}</p>
+            <p className="text-sm font-semibold text-rose-800">{workerOffline ? 'Recheck saved source' : 'Project needs validation'}</p>
             <p className="mt-1 text-sm break-words text-rose-800/80">
-              {project.validationError || 'This project has not passed build validation and cannot be exported or previewed.'}
+              {workerOffline ? 'This earlier run required a Docker worker. Source checks now work independently.' : project.validationError}
             </p>
             <p className="mt-1 text-xs text-rose-800/60">
                {workerOffline
-                ? 'Your files are saved. The service operator needs to restore Docker. Then select Validate to retry without regenerating the project.'
+                ? 'Choose Check source to review the saved files and unlock ZIP export without regenerating the project.'
                 : 'Review the failed step, edit the source or request an AI repair, then run validation again.'}
             </p>
             <div className="mt-3 flex flex-wrap gap-2">
-              <Button variant="danger" size="sm" onClick={handleValidate} loading={validating || validationRunning}>
-                <Wrench className="h-4 w-4" /> Validate
+              <Button variant="danger" size="sm" onClick={() => handleValidate()} loading={validating || validationRunning}>
+                <Wrench className="h-4 w-4" /> Check source
               </Button>
               <Button variant="secondary" size="sm" onClick={() => setRepairOpen(true)} disabled={workerOffline || repairRunning || validating || validationRunning}>
                 <Wand2 className="h-4 w-4" /> Repair with AI
@@ -790,7 +805,7 @@ function ProjectView({ projectId }) {
                 <AgentPipeline agents={agents} />
               </div>
               <div className="space-y-6 lg:col-span-2">
-                <ProgressTimeline agents={agents} />
+                <ProgressTimeline agents={agents} roles={project.buildPlan?.roles} />
                 <ActivityLog logs={logs} />
               </div>
             </div>
@@ -800,7 +815,27 @@ function ProjectView({ projectId }) {
             <ArchitectureGraph projectId={projectId} onOpenFile={openFileFromGraph} />
           )}
 
-          {tab === 'preview' && (
+          {tab === 'preview' && !project.validated && (
+            <section className="card-surface space-y-3 p-5">
+              {standalone && exportable ? (
+                <>
+                  <h3 className="font-semibold">Standalone HTML preview</h3>
+                  <iframe className="h-[60vh] w-full rounded-xl border bg-white" title="HTML preview"
+                    sandbox="allow-scripts" referrerPolicy="no-referrer"
+                    srcDoc={`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">${page.content}`} />
+                </>
+              ) : (
+                <p className="text-sm text-muted">
+                  {exportable ? 'Download the ZIP and follow README.md to run this project locally.' : 'Check the source before previewing or downloading this project.'}
+                </p>
+              )}
+              {hasDockerfile && exportable && (
+                <Button onClick={() => handleValidate(true)} loading={validating || validationRunning}
+                  disabled={isBuilding || isRecovering}>Run optional Docker checks and preview</Button>
+              )}
+            </section>
+          )}
+          {tab === 'preview' && project.validated && (
             <PreviewPanel projectId={projectId} files={files} onInspect={(path, element) => {
               setSelection({ path, instruction: 'Change the ' + element.tag + ' element labelled "' + element.label + '": ' });
               openFileFromGraph(path);
@@ -884,14 +919,14 @@ function ProjectView({ projectId }) {
         open={validationOpen}
         onClose={() => setValidationOpen(false)}
         title="Build Validation Report"
-        description={validation && validation.ok ? 'This project passed the Build Validation Pipeline.' : 'Issues found while validating this project.'}
+        description={validation && validation.ok ? 'See the checks performed on the latest source.' : 'Issues found while validating this project.'}
         size="lg"
         footer={
           <>
             <Button variant="ghost" onClick={() => setValidationOpen(false)}>Close</Button>
             {!validation?.ok && (
-              <Button variant="danger" onClick={handleValidate} loading={validating || validationRunning}>
-                <Wrench className="h-4 w-4" /> Validate
+              <Button variant="danger" onClick={() => handleValidate()} loading={validating || validationRunning}>
+                <Wrench className="h-4 w-4" /> Check source
               </Button>
             )}
           </>
@@ -901,7 +936,7 @@ function ProjectView({ projectId }) {
           <div className="flex flex-col items-center gap-3 py-6 text-center">
             <ShieldCheck className="h-12 w-12 text-emerald-800" />
             <p className="text-sm text-muted">
-              The recorded validation run passed. The project is ready to export and preview.
+              {project.validated ? 'Runtime checks passed. Preview is available.' : 'Source checks passed. Download the ZIP to run the project locally.'}
             </p>
             {typeof validation.attempts === 'number' && (
               <p className="text-xs text-muted">Passed on attempt {validation.attempts}.</p>

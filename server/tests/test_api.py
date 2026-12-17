@@ -158,7 +158,14 @@ HTTPServer(("0.0.0.0", 8080), Handler).serve_forever()
         self.addCleanup(clean)
         state = self.client.get(path, headers=owner).json()
         self.assertTrue(state["validation"]["ok"], state["validation"]["issues"])
-        self.assertEqual([step["status"] for step in state["validation"]["latestRun"]["steps"]], ["passed"] * 5)
+        self.assertFalse(state["project"]["validated"])
+        with patch.object(runner, "available", return_value=False):
+            self.assertEqual(self.client.post(path + "/validate?runtime=true", headers=owner).status_code, 503)
+            self.assertEqual(self.client.get(path + "/download", headers=owner).status_code, 200)
+        checked = self.client.post(path + "/validate?runtime=true", headers=owner).json()
+        self.assertTrue(checked["validated"], checked)
+        state = self.client.get(path, headers=owner).json()
+        self.assertEqual([step["status"] for step in state["validation"]["latestRun"]["steps"]], ["passed"] * 7)
         status = self.client.get(path + "/preview/status", headers=owner).json()
         preview = status["url"] + "/"
         self.assertEqual(self.client.get(preview).status_code, 403)
@@ -230,7 +237,7 @@ HTTPServer(("0.0.0.0", 8080), Handler).serve_forever()
     def test_dashboard_iteration_and_version_diff(self):
         from app import workflow, runner
         owner = self.register("iteration")
-        files = [{"path": "Dockerfile", "content": "FROM scratch"},
+        files = [{"path": "index.html", "content": "<h1>Test</h1>"},
                  {"path": "README.md", "content": "First version"}]
         with patch.object(workflow, "deltas", return_value=[json.dumps({"files": files})]), patch.object(
             runner, "build"
@@ -308,12 +315,37 @@ HTTPServer(("0.0.0.0", 8080), Handler).serve_forever()
             self.assertEqual(result.json()["healthPath"], "/health")
             self.assertEqual(result.json()["logs"][0]["message"], "Ready")
 
+    def test_standalone_html_without_docker(self):
+        from app import workflow, runner
+        owner = self.register("counter")
+        html = "<button>Count</button><script>let count = 0</script>"
+        payload = {"title": "Counter", "files": [{"path": "index.html", "content": html}]}
+        with patch.object(runner, "docker", side_effect=AssertionError("Docker called")), patch.object(
+            workflow, "deltas", return_value=[json.dumps(payload)]
+        ) as model:
+            self.assertEqual(self.client.get("/api/projects/status", headers=owner).json()["validationMode"], "source")
+            created = self.client.post("/api/projects/generate", headers=owner,
+                json={"prompt": "Build a counter in a single HTML file"})
+            path = "/api/projects/" + created.json()["project"]["id"]
+            data = self.client.get(path, headers=owner).json()
+            self.assertEqual(data["project"]["title"], "Counter")
+            self.assertEqual(data["project"]["validationStatus"], "source_checked")
+            self.assertEqual(model.call_count, 1)
+            self.assertEqual(len(data["validation"]["latestRun"]["steps"]), 3)
+            result = self.client.get(path + "/download", headers=owner)
+            with zipfile.ZipFile(io.BytesIO(result.content)) as archive:
+                self.assertEqual(archive.read("counter/index.html").decode(), html)
+            edit = {"path": "index.html", "content": "<script>let = ;</script>", "base": html}
+            self.assertEqual(self.client.put(path + "/files", headers=owner, json=edit).status_code, 200)
+            self.assertFalse(self.client.post(path + "/validate", headers=owner).json()["ok"])
+            self.assertEqual(self.client.get(path + "/download", headers=owner).status_code, 409)
+
     def test_resume_keeps_completed_work(self):
         from app import runner, workflow
         owner = self.register("resume")
         payload = json.dumps({"summary": "Plan", "files": [
             {"path": "README.md", "content": "Read me"},
-            {"path": "Dockerfile", "content": "FROM scratch"},
+            {"path": "index.html", "content": "<h1>Test</h1>"},
         ]})
         with patch.object(workflow, "deltas", side_effect=[[payload], RuntimeError("offline")]):
             created = self.client.post("/api/projects/generate", headers=owner,
@@ -324,7 +356,7 @@ HTTPServer(("0.0.0.0", 8080), Handler).serve_forever()
         ), patch.object(runner, "restart"):
             response = self.client.post(path + "/resume", headers=owner)
         self.assertEqual(response.status_code, 202)
-        self.assertEqual(model.call_count, 5)
+        self.assertEqual(model.call_count, 4)
         self.assertEqual(self.client.post(path + "/resume", headers=owner).status_code, 409)
         self.assertTrue(self.client.get(path, headers=owner).json()["validation"]["ok"])
 
@@ -332,22 +364,22 @@ HTTPServer(("0.0.0.0", 8080), Handler).serve_forever()
         from app import runner, workflow
 
         owner = self.register("repair")
-        response = json.dumps({"files": [
-            {"path": "Dockerfile", "content": "FROM scratch"},
-            {"path": "README.md", "content": "Example"},
-        ]})
-        with patch.object(workflow, "deltas", return_value=[response]) as model, patch.object(
-            runner, "build", side_effect=[RuntimeError("broken Dockerfile"), None]
-        ) as build, patch.object(runner, "restart"):
+        def source(content):
+            return [json.dumps({"files": [{"path": "app.py", "content": content},
+                                          {"path": "README.md", "content": "Example"}]})]
+        responses = [source("def broken(:")] * 7 + [source("print(42)")]
+        with patch.object(workflow, "deltas", side_effect=responses) as model, patch.object(
+            runner, "build", side_effect=AssertionError("No image expected")
+        ) as build:
             created = self.client.post(
                 "/api/projects/generate", headers=owner,
                 json={"prompt": "Generate a test app", "stack": "Python"},
             )
         pid = created.json()["project"]["id"]
         data = self.client.get(f"/api/projects/{pid}", headers=owner).json()
-        self.assertEqual(model.call_count, 9)
-        self.assertEqual(build.call_count, 2)
-        self.assertIn("broken Dockerfile", model.call_args.args[0][-1]["content"])
+        self.assertEqual(model.call_count, 8)
+        build.assert_not_called()
+        self.assertIn("app.py", model.call_args.args[0][-1]["content"])
         self.assertTrue(data["validation"]["ok"])
 
     def test_project_lifecycle_and_ownership(self):
@@ -363,7 +395,7 @@ HTTPServer(("0.0.0.0", 8080), Handler).serve_forever()
                     "summary": "Done",
                     "files": [
                         {"path": "README.md", "content": "source bytes"},
-                        {"path": "Dockerfile", "content": "FROM scratch"},
+                        {"path": "index.html", "content": "<h1>Test</h1>"},
                     ],
                 }
             )
@@ -382,7 +414,11 @@ HTTPServer(("0.0.0.0", 8080), Handler).serve_forever()
         self.assertEqual(
             project["project"]["status"], "completed", project["project"]["error"]
         )
-        self.assertEqual(len(project["agents"]), 8)
+        self.assertEqual(len(project["agents"]), 7)
+        self.assertFalse(project["project"]["validated"])
+        self.assertEqual(project["project"]["validationStatus"], "source_checked")
+        self.assertEqual(self.client.post(path + "/preview/start", headers=owner).status_code, 409)
+        self.assertEqual(self.client.post(path + "/validate?runtime=true", headers=owner).status_code, 409)
         self.assertTrue(project["validation"]["ok"])
         response = self.client.get(path + "/download", headers=owner)
         self.assertEqual(
@@ -397,6 +433,8 @@ HTTPServer(("0.0.0.0", 8080), Handler).serve_forever()
             self.assertEqual(archive.read(root + "README.md"), b"source bytes")
             manifest = json.loads(archive.read(root + "DEVFORGE_MANIFEST.json"))
             self.assertEqual(manifest["project"]["stack"], "Python")
+            self.assertFalse(manifest["validated"])
+            self.assertEqual(manifest["validationStatus"], "source_checked")
             self.assertIn("README.md", [f["path"] for f in manifest["files"]])
         self.assertEqual(
             self.client.get(path + "/download", headers=other).status_code, 404

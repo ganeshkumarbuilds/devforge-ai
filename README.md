@@ -8,7 +8,7 @@
   <a href="#architecture"><img alt="Architecture" src="https://img.shields.io/badge/Architecture-252B45?style=for-the-badge&amp;logo=mermaid&amp;logoColor=white"></a>
 </p>
 
-**DevForge AI** turns a plain-English brief into an application you can inspect, edit, and run. Up to eight agents plan the work, generate source files, write tests, and package the app for Docker. If a check fails, a repair agent gets the error and the relevant files.
+**DevForge AI** turns a plain-English brief into an application you can inspect, edit, and run. DevForge chooses agents for the requested app, checks the generated source and prepares a ZIP. Docker is optional. If a check fails, a repair agent gets the error and the relevant files.
 
 <p align="center">
   <a href="https://github.com/ganeshkumarbuilds/devforge-ai/actions/workflows/ci.yml"><img src="https://github.com/ganeshkumarbuilds/devforge-ai/actions/workflows/ci.yml/badge.svg?branch=master" alt="DevForge CI"></a>
@@ -66,7 +66,7 @@ Open the [demo](https://devforge-ai-hazel.vercel.app/) or [run DevForge locally]
 
 ## Architecture
 
-The React client talks to a FastAPI service. PostgreSQL stores projects, files, agent runs, checkpoints, validation reports, and version history. The API worker uses Docker to build and run each generated app.
+The React client talks to a FastAPI service. PostgreSQL stores projects, files, agent runs, checkpoints, validation reports, and version history. The API parses generated files without executing them. An optional Docker worker handles runtime verification.
 
 ```mermaid
 flowchart TB
@@ -84,11 +84,11 @@ flowchart TB
         QA["QA engineer"]
         Docs["Documentation"]
         Deploy["Deployment"]
-        Check{"Docker build, tests and HTTP"}
+        Check{"Application files, syntax and imports"}
         Repair["Targeted repair"]
         Plan --> Code --> QA
         QA --> Docs
-        QA --> Deploy
+        QA -->|Docker requested| Deploy
         Docs --> Check
         Deploy --> Check
         Check -->|Retryable failure| Repair --> Check
@@ -101,17 +101,18 @@ flowchart TB
     class Plan,Code,QA,Docs,Deploy,Repair agent
     API --> Plan
     API <-->|Model requests| AI
-    Check -->|Passed| Ready["Live preview and ZIP export"]
+    Check -->|Passed| Ready["Source ZIP"]
+    Ready -->|Optional| Runtime["Docker build, tests and HTTP preview"]
     UI -->|Publish after review| GH["GitHub PR + Actions"]
     GH -->|Merge and connect| Render["Render web service + optional PostgreSQL"]
     class Ready success
 ```
 
-The planner skips roles for explicitly scoped requests such as `frontend only`, `API only`, or `no database`. Documentation and deployment can run in parallel after QA. Completed work is saved so a failed generation can resume without repeating successful agents.
+The planner skips roles for explicitly scoped requests such as `frontend only`, `API only`, or `no database`. Request a Dockerfile explicitly to include the deployment agent. Documentation and deployment can run in parallel after QA. Completed work is saved so a failed generation can resume without repeating successful agents.
 
 ## Quickstart
 
-Use **Node.js 20+** with npm, **Python 3.11+**, a PostgreSQL database, and an OpenRouter API key. Start Docker Desktop or Docker Engine on the API host for builds and previews. Check that `docker info` can reach the daemon.
+Use **Node.js 20+** with npm, **Python 3.11+**, a PostgreSQL database, and an OpenRouter API key. Generation, source checks and ZIP downloads work without Docker. Only runtime validation and server previews use a Docker worker.
 
 ```bash
 git clone https://github.com/ganeshkumarbuilds/devforge-ai.git
@@ -196,16 +197,28 @@ Open [localhost:5173](http://localhost:5173). Vite proxies `/api` requests to po
 
 ## How validation works
 
-### API hosts without Docker
+### Generate and check source
+
+Try this prompt with **Auto** selected.
+
+> Build a counter in a single HTML file with Add, Subtract and Reset buttons. Use inline CSS and JavaScript.
+
+DevForge uses one frontend agent for this request. Open **Preview** to try a standalone HTML page in a sandboxed frame. For projects with dependencies, download the ZIP and follow the generated README.
+
+The default workflow checks for application files, parses Python, JavaScript, JSX, TypeScript, TSX, inline JavaScript and selected JSON manifests, and checks supported relative imports. It does not install packages, compile an application bundle, run test suites or verify individual features. The ZIP manifest records the source check status separately from runtime verification.
+
+For a project previously blocked by a missing worker, open it and choose **Check source**. This reuses saved files without calling the model. Fix any reported source errors before exporting.
+
+### Optional Docker worker
 
 Run the following from the server directory on a dedicated, isolated Linux host with Python dependencies installed and a working Docker daemon. Keep database and OpenRouter credentials off this host. Restrict access to the API service, isolate generated workloads from private networks and cloud metadata, and terminate TLS at a reverse proxy with a timeout above the build limit.
 
 1. Generate a shared secret with `python -c "import secrets; print(secrets.token_urlsafe(48))"` and store it as DEVFORGE_RUNNER_TOKEN on both services.
 2. Leave DEVFORGE_RUNNER_URL unset on the Docker host. Run `python -m uvicorn app.build_worker:app --host 127.0.0.1 --port 8090` behind the proxy under a service supervisor.
 3. Set DEVFORGE_RUNNER_URL on the API to the worker's HTTPS origin and restart the API. Use one persistent worker for builds, tests and previews. HTTP is accepted only for local development on loopback.
-4. Check the dashboard worker warning and run **Validate** on an existing project to build its image on the worker. A successful local validation does not transfer images to another host.
+4. Open **Preview** on a source-checked project with a Dockerfile. Select **Run optional Docker checks and preview**. A successful local validation does not transfer images to another host.
 
-Generated applications need a root `Dockerfile` and an HTTP server listening on `0.0.0.0:8080`. DevForge checks Python syntax and selected JSON manifests, builds the image, runs configured unit and integration suites, and requests `/` from the running app.
+For runtime checks, generated applications need a root `Dockerfile` and an HTTP server listening on `0.0.0.0:8080`. DevForge checks Python syntax and selected JSON manifests, builds the image, runs configured unit and integration suites, and requests `/` from the running app.
 
 To enable both suites, include `devforge.tests.json` at the generated project root. This example assumes the image contains pytest and both test files.
 
@@ -216,9 +229,9 @@ To enable both suites, include `devforge.tests.json` at the generated project ro
 }
 ```
 
-Each command runs in a fresh container with networking disabled. A missing suite is marked **skipped** and earns no credit. The displayed percentage counts passed checks out of five. A build can pass with skipped suites, so review the individual results before release.
+Each command runs in a fresh container with networking disabled. A missing suite is marked **skipped**. A build can pass with skipped suites, so review the individual results before release.
 
-If the Docker runner is unavailable, restore the local engine or remote worker and select **Validate** again. If an agent failed during generation, use **Resume** when available. **Rebuild** starts over and clears the current source and run history.
+If the worker is offline, the checked ZIP remains available. Retry optional runtime checks once the engine is back. If an agent failed during generation, use **Resume** when available. **Rebuild** starts over and clears the current source and run history.
 
 ## Testing
 
@@ -274,7 +287,7 @@ Merge the pull request, connect the repository to Render, and review the propose
 | Frontend | Build `client/` with `npm ci` and `npm run build`. Publish `client/dist/` with an SPA fallback. Set `VITE_API_BASE_URL` to the public API URL including `/api` before building. |
 | API | Use `server/` as the service root. Install `requirements.txt`, run `python -m app.migrate`, and start `python -m uvicorn app.main:app --host 0.0.0.0 --port $PORT`. Set `CORS_ORIGIN` to the frontend origin. |
 | Database | Configure `DATABASE_URL` for PostgreSQL. DevForge uses Psycopg connection pooling. |
-| Build worker | Run the API worker on dedicated infrastructure with Docker CLI and daemon access. It executes generated code and serves previews. |
+| Optional runtime worker | Run the worker on dedicated infrastructure with Docker CLI and daemon access. It executes generated code and serves previews. |
 
 ## Contributing
 
