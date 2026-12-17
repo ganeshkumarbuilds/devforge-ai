@@ -1,3 +1,4 @@
+import { standalonePreview } from '../lib/standalonePreview';
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -34,7 +35,6 @@ import { projectsApi } from '../api/projects';
 import { reviewsApi } from '../api/reviews';
 import { useToast } from '../context/ToastContext';
 import { apiStream } from '../api/client';
-import { usePolling } from '../hooks/usePolling';
 import { downloadArtifact } from '../api/projects';
 import { cn, formatDateTime } from '../lib/utils';
 import AgentPipeline from '../components/project/AgentPipeline';
@@ -128,8 +128,7 @@ function ProjectView({ projectId }) {
   const [iterateArea, setIterateArea] = useState('all');
   const [iterating, setIterating] = useState(false);
   const [auditing, setAuditing] = useState(false);
-  const wasBuildActive = useRef(false);
-  const prevRepairRunning = useRef(false);
+  const requestVersion = useRef(0);
 
   const loadRepairs = useCallback(async () => {
     try {
@@ -141,8 +140,10 @@ function ProjectView({ projectId }) {
   }, [projectId]);
 
   const load = useCallback(async () => {
+    const version = ++requestVersion.current;
     try {
       const data = await projectsApi.get(projectId);
+      if (version !== requestVersion.current) return null;
       setProject(data.project);
       setAgents(data.agents || []);
       setFileTree(data.fileTree || []);
@@ -155,7 +156,7 @@ function ProjectView({ projectId }) {
       setError(null);
       return data;
     } catch (err) {
-      setError(err.message);
+      if (version === requestVersion.current) setError(err.message);
       return null;
     } finally {
       setLoading(false);
@@ -182,57 +183,72 @@ function ProjectView({ projectId }) {
     } catch { /* keep old logs */ }
   }, [projectId]);
 
-  usePolling(async () => {
-    const data = await load();
-    if (!data) return;
-    const active = data.isBuilding || data.validationRunning || data.repairRunning;
-    if (active || wasBuildActive.current) loadLogs();
-    wasBuildActive.current = Boolean(active);
-    const wasRepairing = prevRepairRunning.current;
-    const isRepairing = Boolean(data?.repairRunning);
-    prevRepairRunning.current = isRepairing;
-    if (isRepairing) {
-      loadRepairs();
-    } else if (wasRepairing) {
-      loadRepairs();
-    }
-  }, 3000, { immediate: true });
+  // Keep an idle project quiet. Refresh on user actions, focus or completed work.
+  const watching = isBuilding || validationRunning || repairRunning;
+  useEffect(() => {
+    const refresh = () => { load(); loadLogs(); };
+    refresh();
+    loadRepairs();
+    window.addEventListener('focus', refresh);
+    return () => window.removeEventListener('focus', refresh);
+  }, [load, loadLogs, loadRepairs]);
 
   useEffect(() => {
-    lastLogIdRef.current = null;
-    setLogs([]);
-    loadLogs();
+    if (!watching) return;
     const controller = new AbortController();
     let retry;
+    let fallback;
+    let refreshPending;
+    function refresh() {
+      clearTimeout(refreshPending);
+      if (controller.signal.aborted) return;
+      load();
+      loadLogs();
+    }
     async function connect() {
+      let finished = false;
       try {
-        await apiStream(`/projects/${projectId}/events`, {
-          method: 'GET',
-          signal: controller.signal,
+        await apiStream('/projects/' + projectId + '/events', {
+          method: 'GET', signal: controller.signal,
           onEvent(event) {
-            if (controller.signal.aborted || event.type !== 'agent') return;
+            if (controller.signal.aborted) return;
+            if (event.type === 'finished') {
+              finished = true;
+              refresh();
+              loadRepairs();
+            }
+            if (event.type !== 'agent') return;
             const next = event.agent;
             setAgents(previous => previous.some(agent => agent.id === next.id)
               ? previous.map(agent => agent.id === next.id ? next : agent)
               : [...previous, next]);
+            if (next.status !== 'running') {
+              clearTimeout(refreshPending);
+              refreshPending = setTimeout(refresh, 250);
+            }
           },
         });
       } catch {
-        // Snapshot polling also covers interruptions and multi-instance deployments.
-      } finally {
-        if (!controller.signal.aborted) retry = setTimeout(connect, 3000);
+        // A snapshot catches up if a proxy interrupts the event stream.
+      }
+      if (!controller.signal.aborted && !finished) {
+        refresh();
+        retry = setTimeout(connect, 4000);
       }
     }
     connect();
+    fallback = setInterval(refresh, 15000);
     return () => {
       controller.abort();
       clearTimeout(retry);
+      clearTimeout(refreshPending);
+      clearInterval(fallback);
     };
-  }, [projectId, loadLogs]);
+  }, [watching, projectId, load, loadLogs, loadRepairs]);
 
   const selectedFileObj = useMemo(() => {
     if (!selectedFile) return null;
-    return files.find((f) => f.path === selectedFile.path) || selectedFile;
+    return files.find((f) => f.path === selectedFile.path) || null;
   }, [selectedFile, files]);
 
   const handleDownloadZip = async () => {
@@ -254,7 +270,7 @@ function ProjectView({ projectId }) {
   };
 
   const handleValidate = async (runtime = false) => {
-    if (validating || validationRunning) return;
+    if (busy || !hasFiles) return;
     setValidating(true);
     setValidationRunning(true);
     try {
@@ -273,17 +289,17 @@ function ProjectView({ projectId }) {
       setValidating(false);
       setValidationRunning(false);
       load();
+      loadLogs();
     }
   };
 
   const handleRepair = async () => {
-    if (repairing || repairRunning || validating || validationRunning) return;
+    if (busy || !hasFiles) return;
     setRepairing(true);
     setRepairOpen(false);
     try {
       await projectsApi.repair(projectId, repairArea);
       setRepairRunning(true);
-      prevRepairRunning.current = true;
       toast.success('Repair started', 'The AI repair agent is fixing the failing components.');
       loadRepairs();
     } catch (err) {
@@ -323,7 +339,8 @@ function ProjectView({ projectId }) {
   };
 
   const handleRebuild = async (resume = false) => {
-    if (isBuilding) return;
+    if (busy) return;
+    if (resume !== true && hasFiles && !window.confirm('Start a new build? Your current files will be saved in Versions.')) return;
     setRebuilding(true);
     try {
       if (resume === true) await projectsApi.resume(projectId);
@@ -341,6 +358,8 @@ function ProjectView({ projectId }) {
   };
 
   const handleVersionRestored = () => {
+    setSelectedFile(null);
+    loadLogs();
     load();
   };
 
@@ -358,7 +377,7 @@ function ProjectView({ projectId }) {
 
   const handleCreateFile = async (path) => {
     try {
-      const res = await projectsApi.saveFile(projectId, path, '');
+      const res = await projectsApi.saveFile(projectId, path, '', null);
       toast.success('File created', res.file.path);
       await load();
       setSelectedFile(res.file);
@@ -379,7 +398,7 @@ function ProjectView({ projectId }) {
   };
 
   const handleIterate = async () => {
-    if (iterating || iteratePrompt.trim().length < 5) return;
+    if (busy || iteratePrompt.trim().length < 5) return;
     setIterating(true);
     try {
       await projectsApi.iterate(projectId, {
@@ -391,6 +410,7 @@ function ProjectView({ projectId }) {
       setIteratePrompt('');
       setIsBuilding(true);
       load();
+      loadLogs();
     } catch (err) {
       toast.error('Iteration failed', err.message);
     } finally {
@@ -402,9 +422,9 @@ function ProjectView({ projectId }) {
     if (auditing) return;
     setAuditing(true);
     try {
-      await reviewsApi.auditProject(projectId);
+      const { review } = await reviewsApi.auditProject(projectId);
       toast.success('Security audit started', 'Opening Code Review Studio to view findings.');
-      navigate('/app/reviews');
+      navigate('/app/reviews?review=' + encodeURIComponent(review.id));
     } catch (err) {
       toast.error('Audit failed', err.message);
     } finally {
@@ -474,7 +494,8 @@ function ProjectView({ projectId }) {
   const hasDockerfile = files.some(file => file.path === 'Dockerfile');
   const page = files.find(file => file.path === 'index.html');
   const standalone = page && !/<(?:script|link)\b[^>]*\b(?:src|href)\s*=/i.test(page.content);
-  const busy = isBuilding || validating || validationRunning || repairRunning || rebuilding;
+  const busy = watching || validating || repairing || iterating || rebuilding ||
+    ['running', 'recovering', 'validating'].includes(project.status);
   const isRecovering = repairRunning || project.status === 'recovering';
 
   return (
@@ -578,16 +599,21 @@ function ProjectView({ projectId }) {
             </span>
             <span className="text-xs text-muted">Attempt {validation.latestRun.attempt} &middot; {formatDateTime(validation.latestRun.completedAt)}</span>
           </div>
-          <ol className="mt-3 divide-y divide-line">
+          <details open={project.validationStatus === 'failed' || runtimeFailed}>
+            <summary className="mt-2 cursor-pointer text-sm text-muted">Check details</summary>
+            <ol className="mt-2 divide-y divide-line">
             {validation.latestRun.steps.map(step => (
               <li key={step.id} className="flex items-baseline justify-between gap-4 py-2 text-sm">
                 <span className="text-ink">{step.name}</span>
                 <span className="text-muted">{step.status}{step.durationMs != null && ` \u00b7 ${(step.durationMs / 1000).toFixed(1)} s`}</span>
               </li>
             ))}
-          </ol>
+            </ol>
+          </details>
           {sourceChecked && <p className="mt-3 text-sm text-muted">
-            Source checks passed. Download the ZIP and follow README.md to run the app and tests. Runtime tests have not run.
+            Source checked. Runtime tests have not run. {standalone ? (
+              <button type="button" className="font-semibold text-accent underline" onClick={() => setTab('preview')}>Open interactive preview</button>
+            ) : 'Follow README.md in the ZIP to run the app locally.'}
           </p>}
           {runtimeFailed && <p className="mt-3 text-sm text-rose-800">
             Source is available. Runtime check failed. {project.validationError}
@@ -596,7 +622,7 @@ function ProjectView({ projectId }) {
       )}
       {/* Action bar */}
       <div className="flex flex-wrap items-center gap-2">
-        <Button onClick={handleDownloadZip} loading={busyAction === 'zip'} disabled={!exportable || !hasFiles || ['running', 'recovering', 'validating'].includes(project.status)}>
+        <Button onClick={handleDownloadZip} loading={busyAction === 'zip'} disabled={!exportable || !hasFiles || busy}>
           <Download className="h-4 w-4" />
           Download ZIP
         </Button>
@@ -612,7 +638,7 @@ function ProjectView({ projectId }) {
           <FileDown className="h-4 w-4" />
           Export logs
         </Button>
-        <Button variant="secondary" onClick={() => setDeployOpen(true)}>
+        <Button variant="secondary" disabled={busy || !hasFiles} onClick={() => setDeployOpen(true)}>
           <Rocket className="h-4 w-4" />
           Deploy
         </Button>
@@ -620,19 +646,19 @@ function ProjectView({ projectId }) {
           <RefreshCw className={cn('h-4 w-4', isBuilding && 'animate-spin')} />
           Rebuild
         </Button>
-        <Button variant="secondary" onClick={() => handleValidate()} loading={validating || validationRunning} disabled={isBuilding || isRecovering || !hasFiles}>
+        <Button variant="secondary" onClick={() => handleValidate()} loading={validating || validationRunning} disabled={busy || !hasFiles}>
           <Wrench className="h-4 w-4" />
           Check source
         </Button>
-        <Button variant="secondary" onClick={() => setRepairOpen(true)} loading={repairing} disabled={workerOffline || isBuilding || isRecovering || !hasFiles || validating || validationRunning}>
+        <Button variant="secondary" onClick={() => setRepairOpen(true)} loading={repairing} disabled={busy || !hasFiles}>
           <Wand2 className="h-4 w-4" />
           Repair with AI
         </Button>
-        <Button variant="secondary" onClick={() => setIterateOpen(true)} disabled={isBuilding || isRecovering || !hasFiles || validating || validationRunning}>
+        <Button variant="secondary" onClick={() => setIterateOpen(true)} disabled={busy || !hasFiles}>
           <Sparkles className="h-4 w-4" />
           Iterate with AI
         </Button>
-        <Button variant="secondary" onClick={handleSecurityAudit} loading={auditing} disabled={!hasFiles}>
+        <Button variant="secondary" onClick={handleSecurityAudit} loading={auditing} disabled={busy || !hasFiles}>
           <ShieldCheck className="h-4 w-4" />
           Audit
         </Button>
@@ -748,7 +774,7 @@ function ProjectView({ projectId }) {
               <Button variant="danger" size="sm" onClick={() => handleValidate()} loading={validating || validationRunning}>
                 <Wrench className="h-4 w-4" /> Check source
               </Button>
-              <Button variant="secondary" size="sm" onClick={() => setRepairOpen(true)} disabled={workerOffline || repairRunning || validating || validationRunning}>
+              <Button variant="secondary" size="sm" onClick={() => setRepairOpen(true)} disabled={busy || workerOffline}>
                 <Wand2 className="h-4 w-4" /> Repair with AI
               </Button>
               {validation && (
@@ -796,11 +822,10 @@ function ProjectView({ projectId }) {
                 {project.buildPlan?.roles && <div className="card-surface p-4 text-sm">
                   <h3 className="mb-2 font-semibold">Build dependencies</h3>
                   <div className="flex flex-wrap items-center gap-2">
-                    {project.buildPlan.roles.slice(0, -2).map(role => <span key={role}
+                    {project.buildPlan.roles.map(role => <span key={role}
                       className={agents.some(a => a.role === role && a.status === 'completed') ? 'text-emerald-800' : 'text-muted'}>
-                      {role.replaceAll('-', ' ')} &rarr;
+                      {role.replaceAll('-', ' ')}
                     </span>)}
-                    <span>documentation + deployment</span>
                   </div>
                 </div>}
                 <AgentPipeline agents={agents} />
@@ -821,10 +846,10 @@ function ProjectView({ projectId }) {
               {standalone && exportable ? (
                 <>
                   <h3 className="font-semibold">Standalone HTML preview</h3>
-                  <p className="text-sm text-muted">Changes reset when you leave Preview. Open the downloaded HTML file to use browser storage.</p>
+                  <p className="text-sm text-muted">Preview uses temporary storage. Changes reset when you leave this tab.</p>
                   <iframe className="h-[60vh] w-full rounded-xl border bg-white" title="HTML preview"
                     sandbox="allow-scripts" referrerPolicy="no-referrer"
-                    srcDoc={`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">${page.content}`} />
+                    srcDoc={standalonePreview(page.content)} />
                 </>
               ) : (
                 <p className="text-sm text-muted">
@@ -833,7 +858,7 @@ function ProjectView({ projectId }) {
               )}
               {hasDockerfile && exportable && (
                 <Button onClick={() => handleValidate(true)} loading={validating || validationRunning}
-                  disabled={isBuilding || isRecovering}>Run optional Docker checks and preview</Button>
+                  disabled={busy}>Run optional Docker checks and preview</Button>
               )}
             </section>
           )}
@@ -852,7 +877,7 @@ function ProjectView({ projectId }) {
                   selectedPath={selectedFileObj?.path}
                   onSelect={file => { setSelection(null); setSelectedFile(file); }}
                   fileCount={files.length}
-                  canEdit={!isBuilding && !isRecovering && !validationRunning}
+                  canEdit={!busy}
                   onCreateFile={handleCreateFile}
                   onDeleteFile={handleDeleteFile}
                 />
@@ -862,8 +887,8 @@ function ProjectView({ projectId }) {
                   projectId={projectId}
                   key={selectedFileObj?.path}
                   file={selectedFileObj}
-                  initialInstruction={selection?.path === selectedFileObj?.path ? selection.instruction : ''}
-                  canEdit={!isBuilding && !isRecovering && !validationRunning}
+                  initialInstruction={selection && selection.path === selectedFileObj?.path ? selection.instruction : ''}
+                  canEdit={!busy}
                   onSave={handleSaveFile}
                 />
               </div>

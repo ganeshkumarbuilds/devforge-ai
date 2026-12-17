@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   client:
-    name: Frontend build and lint
+    name: Frontend tests, build and lint
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:
@@ -29,6 +29,7 @@ jobs:
           cache-dependency-path: client/package-lock.json
       - run: npm ci
       - run: npm run lint
+      - run: npm test
       - run: npm run build
 
   server:

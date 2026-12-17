@@ -11,11 +11,11 @@ import Input from '../components/ui/Input';
 import Button from '../components/ui/Button';
 import { cn } from '../lib/utils';
 
-const STACK_OPTIONS = ['Auto', 'React + Express', 'Next.js + Prisma', 'TypeScript Full Stack'];
+const STACK_OPTIONS = ['Auto', 'React + Express', 'Next.js + Prisma', 'Single HTML', 'TypeScript Full Stack'];
 const THEME_OPTIONS = ['Dark', 'Light'];
 
 export default function SettingsPage() {
-  const { user, refreshUser } = useAuth();
+  const { user, refreshUser, logout } = useAuth();
   const toast = useToast();
 
   const initialSettings = user?.settings || {};
@@ -76,6 +76,7 @@ export default function SettingsPage() {
       setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
+      await logout();
       toast.success('Password changed', 'All your sessions were signed out. Please sign in again.');
     } catch (err) {
       toast.error('Password change failed', err.message);

@@ -26,6 +26,15 @@ LIMIT = 5 * 1024 * 1024
 
 def analyze(rid, files, model=None):
     try:
+        # Keep valid JSON even when a large file exceeds the model budget.
+        remaining = 96000
+        context = []
+        for f in sorted(files, key=lambda f: (f["path"].endswith((".lock", "lock.json", ".md")), len(f["content"]))):
+            if remaining <= 0 or len(context) >= 200:
+                break
+            excerpt = f["content"][:min(remaining, 24000)]
+            context.append({"path": f["path"], "content": excerpt, "partial": len(excerpt) < len(f["content"])})
+            remaining -= len(excerpt)
         result = "".join(
             deltas(
                 [
@@ -39,12 +48,28 @@ def analyze(rid, files, model=None):
                             '"findings" (array of {"severity": "critical"|"high"|"medium"|"low"|"info", "category": str, "title": str, "file": str, "line": int|null, "description": str, "recommendation": str, "fixedSnippet": str|null}).'
                         ),
                     },
-                    {"role": "user", "content": json.dumps(files)[:120000]},
+                    {"role": "user", "content": json.dumps(context, ensure_ascii=False)},
                 ],
-                model=model,
+                model=model, json_mode=True, token_limit=4096,
             )
         ).strip()
         data = parse_json_payload(result)
+        if (not isinstance(data, dict) or not isinstance(data.get("summary"), str)
+                or not isinstance(data.get("findings"), list)
+                or not all(isinstance(f, dict) for f in data["findings"])):
+            raise ValueError("Review response was incomplete. Retry with fewer files.")
+        # Keep unexpected nested model values out of text nodes and PDF exports.
+        for item in data["findings"]:
+            for field, value in list(item.items()):
+                if value is not None and not isinstance(value, (str, int, float)):
+                    item[field] = json.dumps(value, ensure_ascii=False)
+        scores = data.get("scores")
+        data["scores"] = {
+            key: value for key, value in scores.items()
+            if type(value) in (int, float) and 0 <= value <= 100
+        } if isinstance(scores, dict) else {}
+        if len(context) < len(files) or any(f["partial"] for f in context):
+            data["summary"] = f"Partial review of {len(context)} of {len(files)} files. Some content was omitted. " + data["summary"]
         with database() as conn:
             conn.execute(
                 'UPDATE "CodeReview" SET status=\'completed\',summary=%s,scores=%s,results=%s,"updatedAt"=now() WHERE id=%s',
@@ -76,6 +101,8 @@ def upload(
     paths: list[str] = Form(default=[]),
     uid=Depends(user_id),
 ):
+    if not status()["configured"]:
+        raise HTTPException(503, "OpenRouter is not configured")
     entries = []
     total = 0
     if len(files) > 200:
@@ -106,8 +133,8 @@ def upload(
                                 413, "Archive exceeds review size limit"
                             )
                         add(info.filename, z.read(info))
-            except zipfile.BadZipFile:
-                raise HTTPException(400, "Invalid ZIP")
+            except (zipfile.BadZipFile, RuntimeError, NotImplementedError):
+                raise HTTPException(400, "Invalid, encrypted or unsupported ZIP")
         else:
             add(paths[i] if i < len(paths) else item.filename or "source", raw)
     if not entries:
@@ -139,12 +166,13 @@ def upload(
 def audit_project(pid: str, tasks: BackgroundTasks, uid=Depends(user_id)):
     if not status()["configured"]:
         raise HTTPException(503, "OpenRouter is not configured")
+    chosen_model = user_default_model(uid)
     with database() as conn:
         p = owned(conn, pid, uid)
         files = workflow.source(conn, pid)
         if not files:
             raise HTTPException(409, "Project has no files to audit yet")
-        entries = [{"path": f["path"], "content": f["content"]} for f in files[:200]]
+        entries = files
         metadata = [
             {
                 "path": f["path"],
@@ -153,7 +181,6 @@ def audit_project(pid: str, tasks: BackgroundTasks, uid=Depends(user_id)):
             }
             for f in entries
         ]
-        chosen_model = user_default_model(uid)
         row = insert(
             conn,
             "CodeReview",
@@ -171,7 +198,7 @@ def audit_project(pid: str, tasks: BackgroundTasks, uid=Depends(user_id)):
 def reviews(uid=Depends(user_id)):
     with database() as conn:
         rows = conn.execute(
-            'SELECT *,jsonb_array_length(files) AS "fileCount" FROM "CodeReview" WHERE "userId"=%s ORDER BY "createdAt" DESC',
+            'SELECT id,name,status,"createdAt","updatedAt",scores,jsonb_array_length(files) AS "fileCount" FROM "CodeReview" WHERE "userId"=%s ORDER BY "createdAt" DESC',
             (uid,),
         ).fetchall()
     return {"reviews": rows}

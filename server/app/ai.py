@@ -1,6 +1,7 @@
 import json
 import os
 import time
+from contextlib import nullcontext
 from pathlib import Path
 from threading import BoundedSemaphore
 
@@ -18,6 +19,15 @@ public_tools = [
     {k: v for k, v in item.items() if k != "systemPrompt"} for item in catalog["tools"]
 ]
 slots = BoundedSemaphore(max(1, int(os.getenv("OPENROUTER_MAX_CONCURRENCY", "2"))))
+
+client_pool = None
+
+
+def model_client():
+    return httpx.Client(timeout=httpx.Timeout(180, connect=12), limits=httpx.Limits(
+        max_connections=12, max_keepalive_connections=6, keepalive_expiry=45
+    ))
+
 
 CURATED_MODELS = [
     {
@@ -159,20 +169,20 @@ def _stream(messages, model, json_mode, token_limit):
         payload["reasoning"] = {"enabled": False}
     if json_mode:
         payload["response_format"] = {"type": "json_object"}
-    with slots, httpx.Client(timeout=httpx.Timeout(180, connect=15)) as client:
+    with slots, (nullcontext(client_pool) if client_pool is not None else model_client()) as client:
         started = time.monotonic()
-        for attempt in range(5):
+        for attempt in range(3):
             with client.stream(
                 "POST",
                 "https://openrouter.ai/api/v1/chat/completions",
                 json=payload,
                 headers=headers,
             ) as res:
-                if res.status_code in (429, 500, 502, 503, 504, 529) and attempt < 3:
+                if res.status_code in (429, 500, 502, 503, 504, 529) and attempt < 1:
                     time.sleep(2**attempt)
                     continue
                 # Some providers require reasoning or lack structured output support.
-                if res.status_code in (400, 404, 422) and json_mode:
+                if res.status_code in (400, 404, 422) and (json_mode or "reasoning" in payload) and attempt < 2:
                     payload.pop("reasoning", None)
                     payload.pop("response_format", None)
                     json_mode = False
@@ -183,6 +193,7 @@ def _stream(messages, model, json_mode, token_limit):
                     raise RuntimeError(
                         f"Model provider returned HTTP {res.status_code}"
                     )
+                finished = False
                 for line in res.iter_lines():
                     if token_limit and time.monotonic() - started > 300:
                         raise InterruptedGeneration("Agent stream exceeded five minutes")
@@ -198,11 +209,15 @@ def _stream(messages, model, json_mode, token_limit):
                                 "The model provider interrupted the response"
                             )
                         for choice in chunk.get("choices", []):
+                            if choice.get("finish_reason") == "stop":
+                                finished = True
                             if choice.get("finish_reason") == "length":
                                 raise InterruptedGeneration("Model reached its output limit")
                             text = (choice.get("delta") or {}).get("content")
                             if text:
                                 yield text
+                if not finished:
+                    raise InterruptedGeneration("The provider closed the stream before completion")
                 return
 
 
@@ -214,7 +229,7 @@ def reply(messages, save=None, model=None):
     def stream():
         try:
             parts = []
-            for delta in deltas(messages, model=model):
+            for delta in deltas(messages, model=model, token_limit=4096):
                 parts.append(delta)
                 yield frame({"delta": delta})
             content = "".join(parts)
@@ -260,22 +275,57 @@ def enhance_prompt(data: dict, uid=Depends(user_id)):
         '"acceptanceCriteria" (array of 4-7 concise testable strings).'
     )
     user_payload = json.dumps({"idea": prompt, "requestedStack": stack})
-    try:
-        raw = "".join(
-            deltas(
-                [
-                    {"role": "system", "content": system},
-                    {"role": "user", "content": user_payload},
-                ],
-                model=chosen_model,
-            )
-        )
-        blueprint = parse_json_payload(raw)
-        if not isinstance(blueprint, dict) or not blueprint.get("enhancedPrompt"):
+    def build():
+        chunks = []
+        count = 0
+        next_update = 0
+        for delta in deltas(
+            [{"role": "system", "content": system + " Stay concise. Omit infrastructure that the user does not request."},
+             {"role": "user", "content": user_payload}],
+            model=chosen_model, json_mode=True, token_limit=3072,
+        ):
+            chunks.append(delta)
+            count += len(delta)
+            if count >= next_update:
+                yield {"received": count}
+                next_update = count + 160
+        blueprint = parse_json_payload("".join(chunks))
+        if not isinstance(blueprint, dict) or not isinstance(blueprint.get("enhancedPrompt"), str) or not blueprint["enhancedPrompt"].strip():
             raise ValueError("Blueprint missing enhancedPrompt")
+        for key in ("title", "recommendedStack"):
+            if not isinstance(blueprint.get(key), str):
+                blueprint.pop(key, None)
+        architecture = blueprint.get("architecture")
+        if isinstance(architecture, dict):
+            blueprint["architecture"] = {k: str(v) for k, v in architecture.items() if v}
+        else:
+            blueprint.pop("architecture", None)
+        for key in ("entities", "apiEndpoints"):
+            items = blueprint.get(key, [])
+            if not isinstance(items, list):
+                items = []
+            blueprint[key] = [
+                {k: ([str(f) for f in v] if isinstance(v, list) else []) if k == "fields" else str(v)
+                 for k, v in item.items()} for item in items if isinstance(item, dict)
+            ]
+        yield {"done": True, "blueprint": blueprint, "model": chosen_model}
+
+    if data.get("stream") is True:
+        def progress():
+            yield frame({"received": 0})
+            try:
+                for event in build():
+                    yield frame(event)
+            except (RuntimeError, ValueError) as exc:
+                yield frame({"error": str(exc)})
+        return StreamingResponse(progress(), media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+    try:
+        for event in build():
+            if event.get("done"):
+                return {"blueprint": event["blueprint"], "model": chosen_model}
     except (RuntimeError, ValueError) as exc:
-        raise HTTPException(502, str(exc))
-    return {"blueprint": blueprint, "model": chosen_model}
+        raise HTTPException(502, str(exc)) from exc
 
 
 @router.get("/ai-tools")
@@ -288,6 +338,8 @@ def run_tool(data: dict, uid=Depends(user_id)):
     tool = next((t for t in catalog["tools"] if t["id"] == data.get("tool")), None)
     if not tool:
         raise HTTPException(400, "Unknown tool")
+    if not isinstance(data.get("messages"), list):
+        raise HTTPException(400, "Provide a list of messages")
     messages = [
         {"role": m["role"], "content": str(m["content"])[:20000]}
         for m in data.get("messages", [])[-60:]
@@ -295,13 +347,24 @@ def run_tool(data: dict, uid=Depends(user_id)):
         and m.get("role") in ("user", "assistant")
         and m.get("content")
     ]
-    if not messages:
+    if not messages or messages[-1]["role"] != "user" or not messages[-1]["content"].strip():
         raise HTTPException(400, "A message is required")
+    messages = recent_context(messages)
     chosen_model = user_default_model(uid, data.get("model"))
     return reply(
         [{"role": "system", "content": tool["systemPrompt"]}, *messages],
         model=chosen_model,
     )
+
+
+def recent_context(messages, limit=48000):
+    """Include complete recent turns up to a bounded prompt size."""
+    size = 0
+    for index in range(len(messages) - 1, -1, -1):
+        size += len(messages[index]["content"])
+        if size > limit:
+            return messages[index + 1:]
+    return messages
 
 
 def conversation(conn, cid, uid):
@@ -409,7 +472,7 @@ def send(cid: str, data: dict, uid=Depends(user_id)):
                 "role": "system",
                 "content": "You are DevForge, a software engineering assistant.",
             },
-            *reversed(history),
+            *recent_context(list(reversed(history))),
         ],
         save,
         model=chosen_model,

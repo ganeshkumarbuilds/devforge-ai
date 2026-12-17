@@ -15,6 +15,7 @@ import Button from '../ui/Button';
 import Modal from '../ui/Modal';
 
 const GROUPS = [
+  { label: "Static site", pattern: /^index\.html$/ },
   { label: 'Docker & orchestration', pattern: /^(Dockerfile|\.dockerignore|docker-compose\.yml)$/ },
   { label: 'CI / CD', pattern: /^\.github\// },
   { label: 'Reverse proxy', pattern: /^nginx\// },
@@ -33,6 +34,7 @@ export default function DeploymentModal({ projectId, open, onClose, source, vali
   useEffect(() => {
     if (!open) return;
     setLoading(true);
+    setData(null);
     projectsApi
       .deployment(projectId)
       .then((result) => {
@@ -44,6 +46,7 @@ export default function DeploymentModal({ projectId, open, onClose, source, vali
   }, [open, projectId, toast]);
 
   const files = data?.files || [];
+  const staticSite = data?.kind === "static";
   const selectedFile = files.find((f) => f.path === selected);
 
   const copyFile = async () => {
@@ -87,7 +90,7 @@ export default function DeploymentModal({ projectId, open, onClose, source, vali
       open={open}
       onClose={onClose}
       title="Deployment"
-      description="Production-ready deployment configuration generated for this project."
+      description={staticSite ? "Extract the ZIP and upload index.html to a static host. No build command is needed." : "Review hosting files before deploying. Downloading a pack does not publish your project."}
       size="xl"
       footer={
         <>
@@ -99,31 +102,31 @@ export default function DeploymentModal({ projectId, open, onClose, source, vali
           <Button variant="secondary" onClick={downloadSingle} disabled={!selectedFile}>
             <FileText className="h-4 w-4" /> Download file
           </Button>
-          <Button onClick={downloadZip} loading={downloading}>
+          <Button onClick={downloadZip} loading={downloading} disabled={loading || !files.length}>
             <Download className="h-4 w-4" /> Download pack (ZIP)
           </Button>
         </>
       }
     >
-      {open && <ReleasePanel projectId={projectId} files={source} validated={validated} />}
+      {open && !loading && !staticSite && <ReleasePanel projectId={projectId} files={source} validated={validated} />}
       {loading ? (
         <p className="flex items-center gap-2 text-sm text-muted">
           <Loader2 className="h-4 w-4 animate-spin" /> Generating deployment configuration…
         </p>
-      ) : !data ? (
-        <p className="text-sm text-muted">No deployment configuration available.</p>
+      ) : !files.length ? (
+        <p className="text-sm text-muted">This project has no deployment files yet. Download the source ZIP for local setup, or choose Repair with AI and select Deployment files only.</p>
       ) : (
         <div className="grid gap-4 lg:grid-cols-[240px_1fr]">
           {/* File list */}
           <div className="max-h-[60vh] space-y-3 overflow-y-auto pr-1">
-            <div>
+            {!staticSite && <div>
               <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted">Supported platforms</p>
               <div className="flex flex-wrap gap-1.5">
                 {['Render', 'Railway', 'Vercel', 'Netlify'].map((p) => (
                   <Badge key={p} tone="accent">{p}</Badge>
                 ))}
               </div>
-            </div>
+            </div>}
             {GROUPS.map((g) => {
               const items = files.filter((f) => g.pattern.test(f.path));
               if (!items.length) return null;

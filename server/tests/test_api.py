@@ -211,6 +211,14 @@ HTTPServer(("0.0.0.0", 8080), Handler).serve_forever()
         with patch.object(ai, "deltas", return_value=['{"enhancedPrompt":"Build a calendar"}']):
             result = client.post("/api/ai/enhance-prompt", headers=headers, json={"prompt": "Calendar app"})
             self.assertEqual(result.json()["blueprint"]["enhancedPrompt"], "Build a calendar")
+            streamed = client.post("/api/ai/enhance-prompt", headers=headers, json={"prompt": "Calendar app", "stream": True})
+            events = [json.loads(line[6:]) for line in streamed.text.splitlines() if line.startswith("data: ")]
+            self.assertEqual(events[0]["received"], 0)
+            self.assertTrue(events[-1]["done"])
+            self.assertEqual(events[-1]["blueprint"], result.json()["blueprint"])
+        with patch.object(ai, "deltas", return_value=['{"enhancedPrompt":false}']):
+            failed = client.post("/api/ai/enhance-prompt", headers=headers, json={"prompt": "Calendar app", "stream": True})
+            self.assertIn("error", json.loads(failed.text.strip().splitlines()[-1][6:]))
         chat = "/api/chat/conversations"
         cid = client.post(chat, headers=headers, json={"title": "Example"}).json()["conversation"]["id"]
         path = chat + "/" + cid
@@ -341,6 +349,90 @@ HTTPServer(("0.0.0.0", 8080), Handler).serve_forever()
         self.assertEqual(result["projects"][0]["status"], "failed")
         self.assertTrue(self.client.post(path + "/validate", headers=owner).json()["ok"])
         self.assertEqual(self.client.get(path, headers=owner).json()["files"][0]["content"], "<p>saved</p>")
+
+    def test_source_to_review_and_static_delivery(self):
+        from app import workflow, reviews, runner
+        owner = self.register("delivery")
+        other = self.register("outsider")
+        html = "<!doctype html><html><title>Launch</title><button>Add</button></html>"
+        with patch.object(workflow, "deltas", return_value=[html]) as model, patch.object(
+            runner, "docker", side_effect=AssertionError("Unexpected Docker")
+        ):
+            created = self.client.post("/api/projects/generate", headers=owner,
+                json={"prompt": "Build a simple launcher", "stack": "Single HTML"})
+            pid = created.json()["project"]["id"]
+            path = "/api/projects/" + pid
+            self.assertEqual(model.call_count, 1)
+            workspace = self.client.get(path, headers=owner).json()
+            self.assertEqual(workspace["project"]["title"], "Launch")
+            self.assertNotIn("content", workspace["fileTree"][0])
+            self.assertIn(html, [f["content"] for f in workspace["files"]])
+            stream = self.client.get(path + "/events", headers=owner).text
+            self.assertIn('"finished"', stream)
+            self.assertIn('"frontend-engineer"', stream)
+            self.assertEqual(self.client.get(path + "/deployment", headers=owner).json()["kind"], "static")
+            pack = self.client.get(path + "/export/deployment", headers=owner)
+            with zipfile.ZipFile(io.BytesIO(pack.content)) as archive:
+                self.assertEqual(archive.namelist(), ["index.html"])
+                self.assertEqual(archive.read("index.html").decode(), html)
+            audit = "/api/reviews/project/" + pid
+            self.assertEqual(self.client.post(audit, headers=other).status_code, 404)
+            with patch.object(reviews, "deltas", return_value=['{"summary":"Review", "findings":[]}']):
+                result = self.client.post(audit, headers=owner)
+            self.assertEqual(result.status_code, 202, result.text)
+            review = "/api/reviews/" + result.json()["review"]["id"]
+            detail = self.client.get(review, headers=owner).json()["review"]
+            self.assertEqual(detail["status"], "completed", detail.get("error"))
+            self.assertEqual(len(detail["files"]), 2)
+            self.assertEqual(self.client.get(review, headers=other).status_code, 404)
+            listing = self.client.get("/api/reviews", headers=owner).json()["reviews"][0]
+            self.assertNotIn("results", listing)
+            self.assertEqual(listing["fileCount"], 2)
+            self.assertTrue(self.client.get(review + "/export/pdf", headers=owner).content.startswith(b"%PDF"))
+            self.assertEqual(self.client.post(path + "/rebuild", headers=owner).status_code, 202)
+            versions = self.client.get(path + "/versions", headers=owner).json()["versions"]
+            self.assertTrue(any("before rebuild" in (v["notes"] or "") for v in versions))
+
+    def test_account_preferences_and_session_lifecycle(self):
+        owner = self.register("prefs")
+        api = "/api/auth"
+        result = self.client.patch(api + "/profile", headers=owner, json={"name":"Test User"})
+        self.assertEqual(result.json()["user"]["name"], "Test User")
+        prefs = {"defaultStack":"Single HTML", "theme":"dark", "roleModels":{"frontend-engineer":"demo"}}
+        self.client.patch(api + "/settings", headers=owner, json={"settings":prefs})
+        self.assertEqual(self.client.get(api + "/me", headers=owner).json()["user"]["settings"], prefs)
+        sessions = self.client.get(api + "/sessions", headers=owner).json()
+        self.assertEqual(sessions["currentId"], sessions["sessions"][0]["id"])
+        change = {"currentPassword":"incorrect","newPassword":"example-password-2"}
+        self.assertEqual(self.client.post(api + "/change-password", headers=owner,json=change).status_code, 400)
+        self.assertEqual(self.client.get(api + "/me", headers=owner).status_code, 200)
+        change["currentPassword"] = "test-only-password"
+        self.assertEqual(self.client.post(api + "/change-password", headers=owner,json=change).status_code, 200)
+        self.assertEqual(self.client.get(api + "/me", headers=owner).status_code, 401)
+        auth = self.client.post(api + "/login", json={"email":"prefs@example.test","password":change["newPassword"]}).json()
+        headers = {"Authorization":"Bearer " + auth["token"], "X-Session-Token":auth["sessionToken"]}
+        active = self.client.get(api + "/sessions", headers=headers).json()
+        self.assertEqual(len(active["sessions"]), 1)
+        self.client.delete(api + "/sessions/" + active["currentId"], headers=headers)
+        self.assertEqual(self.client.get(api + "/me", headers=headers).status_code, 401)
+
+    def test_tool_catalog_and_bad_stream(self):
+        from app import ai
+        owner = self.register("tools")
+        tools = self.client.get("/api/ai-tools", headers=owner).json()["tools"]
+        self.assertGreater(len(tools), 0)
+        for tool in tools:
+            self.assertNotIn("systemPrompt", tool)
+            with patch.object(ai, "deltas", return_value=["First", " second"]) as model:
+                r = self.client.post("/api/ai-tools/run", headers=owner,
+                    json={"tool":tool["id"],"messages":[{"role":"user","content":"Example"}]})
+                self.assertIn("First second",r.text,tool["id"])
+                self.assertEqual(model.call_args.args[0][0]["role"], "system")
+        with patch.object(ai, "deltas", side_effect=RuntimeError("provider unavailable")):
+            r = self.client.post("/api/ai-tools/run", headers=owner,
+                json={"tool":tools[0]["id"],"messages":[{"role":"user","content":"test"}]})
+            self.assertIn("provider unavailable",r.text)
+            self.assertNotIn('"done": true',r.text)
 
     def test_standalone_html_without_docker(self):
         from app import workflow, runner

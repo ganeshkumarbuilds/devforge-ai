@@ -213,8 +213,10 @@ def report(conn, p):
 @router.get("/{pid}")
 def project(pid: str, uid=Depends(user_id)):
     with database() as conn:
-        recover_interrupted(conn, uid, pid)
         p = owned(conn, pid, uid)
+        if p["status"] in BUSY and p["updatedAt"] < (now() - timedelta(hours=2)).replace(tzinfo=None):
+            recover_interrupted(conn, uid, pid)
+            p = owned(conn, pid, uid)
         files = workflow.source(conn, pid)
         agents = conn.execute(
             'SELECT * FROM "AgentRun" WHERE "projectId"=%s ORDER BY "createdAt"', (pid,)
@@ -234,7 +236,7 @@ def project(pid: str, uid=Depends(user_id)):
                 existing = {"name": part, "type": "folder", "children": {}}
                 node[part] = existing
             node = existing["children"]
-        node[parts[-1]] = {**f, "type": "file", "name": parts[-1]}
+        node[parts[-1]] = {"path": f["path"], "language": f["language"], "type": "file", "name": parts[-1]}
 
     def flatten(node):
         items = [
@@ -314,7 +316,10 @@ def resume(pid: str, tasks: BackgroundTasks, uid=Depends(user_id)):
 @router.post("/{pid}/rebuild", status_code=202)
 def rebuild(pid: str, tasks: BackgroundTasks, uid=Depends(user_id)):
     with database() as conn:
-        idle(owned(conn, pid, uid, True))
+        project = owned(conn, pid, uid, True)
+        idle(project)
+        if workflow.source(conn, pid):
+            workflow.snapshot(conn, project, notes="Automatic backup before rebuild")
         for table in ("AgentRun", "ProjectFile", "ValidationRun", "BuildLog"):
             conn.execute(f'DELETE FROM "{table}" WHERE "projectId"=%s', (pid,))
         conn.execute(
@@ -555,19 +560,33 @@ def events(pid: str, uid=Depends(user_id)):
     def stream():
         yield ai.frame({"type": "connected"})
         previous = {}
-        for tick in range(120):
+        for tick in range(100):
             with database() as conn:
-                rows = conn.execute(
-                    'SELECT * FROM "AgentRun" WHERE "projectId"=%s ORDER BY "createdAt"',
-                    (pid,),
+                changes = conn.execute(
+                    """SELECT p.status, a.* FROM "Project" p
+                       LEFT JOIN LATERAL (
+                         SELECT id,role,"displayName",progress,output,error,"createdAt","updatedAt",
+                                "startedAt","completedAt",status AS agent_status
+                         FROM "AgentRun" WHERE "projectId"=p.id AND "updatedAt">=%s
+                       ) a ON true
+                       WHERE p.id=%s AND p."ownerId"=%s ORDER BY a."createdAt" """,
+                    (max(previous.values()) - timedelta(seconds=5) if previous else "1970-01-01", pid, uid),
                 ).fetchall()
+            if not changes:
+                return
+            state = changes[0]["status"]
+            rows = [row for row in changes if row["id"]]
             for row in rows:
                 if previous.get(row["id"]) != row["updatedAt"]:
                     previous[row["id"]] = row["updatedAt"]
+                    row["status"] = row.pop("agent_status")
                     yield ai.frame({"type": "agent", "agent": row})
+            if state not in BUSY:
+                yield ai.frame({"type": "finished", "status": state})
+                return
             if tick % 15 == 0:
                 yield ": heartbeat\n\n"
-            sleep(1)
+            sleep(1.5)
 
     return StreamingResponse(
         stream(),

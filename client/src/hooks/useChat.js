@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useToast } from '../context/ToastContext';
 import { chatApi } from '../api/chat';
 
 let tempId = 0;
@@ -14,25 +15,33 @@ export function useChat() {
   const [streaming, setStreaming] = useState(false);
   const [creating, setCreating] = useState(false);
   const abortRef = useRef(null);
+  const selection = useRef(0);
+  const listing = useRef(0);
+  const toast = useToast();
 
   const loadConversations = useCallback(async () => {
+    const version = ++listing.current;
     try {
       setConversationsLoading(true);
       const data = await chatApi.listConversations();
-      setConversations(data.conversations);
+      if (listing.current === version) setConversations(data.conversations || []);
     } catch {
-      // Sidebar will render the empty state; errors surface on retry.
+      if (listing.current === version) toast.error('Failed to load conversations');
     } finally {
-      setConversationsLoading(false);
+      if (listing.current === version) setConversationsLoading(false);
     }
-  }, []);
+  }, [toast]);
 
   useEffect(() => {
     loadConversations();
   }, [loadConversations]);
 
   useEffect(() => {
+    const activeSelection = selection;
+    const activeListing = listing;
     return () => {
+      ++activeSelection.current;
+      ++activeListing.current;
       if (abortRef.current) abortRef.current.abort();
     };
   }, []);
@@ -47,20 +56,26 @@ export function useChat() {
 
   const openConversation = useCallback(async (id) => {
     if (abortRef.current) abortRef.current.abort();
+    const version = ++selection.current;
+    setConversation(null);
     setActiveId(id);
     setMessages([]);
     setMessagesLoading(true);
     try {
       const data = await chatApi.getConversation(id);
+      if (version !== selection.current) return;
       setConversation(data.conversation);
       setMessages(data.messages);
       upsertConversationInList(data.conversation);
-    } catch {
+    } catch (err) {
+      if (version !== selection.current) return;
+      setActiveId(null);
+      toast.error('Could not load conversation', err.message);
       setMessages([]);
     } finally {
-      setMessagesLoading(false);
+      if (version === selection.current) setMessagesLoading(false);
     }
-  }, [upsertConversationInList]);
+  }, [upsertConversationInList, toast]);
 
   const createConversation = useCallback(async (title) => {
     const data = await chatApi.createConversation(title ? { title } : {});
@@ -70,9 +85,12 @@ export function useChat() {
 
   const newConversation = useCallback(async () => {
     if (abortRef.current) abortRef.current.abort();
+    const version = ++selection.current;
+    setMessagesLoading(false);
     setCreating(true);
     try {
       const created = await createConversation();
+      if (version !== selection.current) return created;
       setActiveId(created.id);
       setConversation(created);
       setMessages([]);
@@ -86,16 +104,20 @@ export function useChat() {
     async (id, title) => {
       const data = await chatApi.renameConversation(id, title);
       upsertConversationInList(data.conversation);
-      if (conversation && conversation.id === id) setConversation(data.conversation);
+      setConversation(prev => prev?.id === id ? data.conversation : prev);
     },
-    [conversation, upsertConversationInList]
+    [upsertConversationInList]
   );
 
   const deleteConversation = useCallback(
     async (id) => {
+      const version = selection.current;
       await chatApi.deleteConversation(id);
       setConversations((prev) => prev.filter((c) => c.id !== id));
-      if (activeId === id) {
+      if (activeId === id && selection.current === version) {
+        ++selection.current;
+        abortRef.current?.abort();
+        setMessagesLoading(false);
         setActiveId(null);
         setConversation(null);
         setMessages([]);
@@ -106,17 +128,23 @@ export function useChat() {
 
   const send = useCallback(
     async (content) => {
-      if (streaming) return;
+      if (streaming || creating || messagesLoading || abortRef.current) return;
 
+      const version = selection.current;
       let conversationId = activeId;
       if (!conversationId) {
+        setCreating(true);
         try {
           const created = await createConversation();
+          if (selection.current !== version) return;
           conversationId = created.id;
           setActiveId(created.id);
           setConversation(created);
-        } catch {
+        } catch (err) {
+          toast.error('Conversation failed', err.message);
           return;
+        } finally {
+          setCreating(false);
         }
       }
 
@@ -137,6 +165,7 @@ export function useChat() {
           content,
           {
             onEvent: (payload) => {
+              if (selection.current !== version || controller.signal.aborted) return;
               if (payload.delta) {
                 setMessages((prev) =>
                   prev.map((m) => (m.id === assistantMessage.id ? { ...m, content: m.content + payload.delta } : m))
@@ -162,7 +191,7 @@ export function useChat() {
           controller.signal
         );
       } catch (err) {
-        if (err.status !== 499) streamError = err.message;
+        streamError = err.status === 499 ? 'Response stopped' : err.message;
       } finally {
         abortRef.current = null;
         setStreaming(false);
@@ -175,10 +204,10 @@ export function useChat() {
             )
           );
         }
-        loadConversations();
+        if (selection.current === version) loadConversations();
       }
     },
-    [activeId, streaming, createConversation, loadConversations]
+    [activeId, streaming, creating, messagesLoading, createConversation, loadConversations, toast]
   );
 
   const stop = useCallback(() => {

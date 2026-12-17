@@ -55,9 +55,17 @@ def user_id(request: Request):
             raise HTTPException(401, "Invalid session")
         with database() as conn:
             valid = conn.execute(
-                'UPDATE "Session" SET "lastSeen"=now() WHERE "userId"=%s AND "tokenHash"=%s AND "revokedAt" IS NULL AND "expiresAt">now() RETURNING id',
+                """WITH active AS (
+                    SELECT id, "lastSeen" FROM "Session"
+                    WHERE "userId"=%s AND "tokenHash"=%s AND "revokedAt" IS NULL AND "expiresAt">now()
+                ), touch AS (
+                    UPDATE "Session" SET "lastSeen"=now() WHERE id IN
+                    (SELECT id FROM active WHERE "lastSeen" < now() - interval '1 minute')
+                ) SELECT id FROM active""",
                 (claims["sub"], hashed),
             ).fetchone()
+        if valid:
+            request.state.session_id = valid["id"]
         if not valid:
             raise HTTPException(401, "Session expired")
     return claims["sub"]
@@ -145,7 +153,7 @@ def login(data: Login, request: Request, response: Response):
 def me(uid=Depends(user_id)):
     with database() as conn:
         user = conn.execute(
-            'SELECT *, (SELECT count(*) FROM "Project" WHERE "ownerId"=%s) AS "projectCount", (SELECT count(*) FROM "Session" WHERE "userId"=%s) AS "sessionCount" FROM "User" WHERE id=%s',
+            'SELECT *, (SELECT count(*) FROM "Project" WHERE "ownerId"=%s) AS "projectCount", (SELECT count(*) FROM "Session" WHERE "userId"=%s AND "expiresAt">now() AND "revokedAt" IS NULL) AS "sessionCount" FROM "User" WHERE id=%s',
             (uid, uid, uid),
         ).fetchone()
         if not user:
@@ -190,11 +198,12 @@ def settings(data: dict, uid=Depends(user_id)):
 
 
 @router.get("/sessions")
-def sessions(uid=Depends(user_id)):
+def sessions(request: Request, uid=Depends(user_id)):
     with database() as conn:
         return {
+            "currentId": getattr(request.state, "session_id", None),
             "sessions": conn.execute(
-                'SELECT id,ip,"userAgent","createdAt","lastSeen","expiresAt","revokedAt" FROM "Session" WHERE "userId"=%s ORDER BY "lastSeen" DESC LIMIT 20',
+                'SELECT id,ip,"userAgent","createdAt","lastSeen","expiresAt","revokedAt" FROM "Session" WHERE "userId"=%s AND "expiresAt">now() AND "revokedAt" IS NULL ORDER BY "lastSeen" DESC LIMIT 20',
                 (uid,),
             ).fetchall()
         }
@@ -237,7 +246,7 @@ def password(data: dict, uid=Depends(user_id)):
             str(data.get("currentPassword", "")).encode()[:72],
             user["passwordHash"].encode(),
         ):
-            raise HTTPException(401, "Current password is incorrect")
+            raise HTTPException(400, "Current password is incorrect")
         conn.execute(
             'UPDATE "User" SET "passwordHash"=%s,"updatedAt"=now() WHERE id=%s',
             (bcrypt.hashpw(new.encode()[:72], bcrypt.gensalt()).decode(), uid),

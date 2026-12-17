@@ -1,3 +1,4 @@
+import { useSearchParams } from 'react-router-dom';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ShieldCheck,
@@ -79,7 +80,9 @@ export default function CodeReviewsPage() {
   const [reviews, setReviews] = useState([]);
   const [projects, setProjects] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [selectedId, setSelectedId] = useState(null);
+  const [params] = useSearchParams();
+  const [selectedId, setSelectedId] = useState(() => params.get('review'));
+  const detailVersion = useRef(0);
   const [activeReview, setActiveReview] = useState(null);
   const [detailLoading, setDetailLoading] = useState(false);
 
@@ -99,7 +102,7 @@ export default function CodeReviewsPage() {
       const data = await reviewsApi.list();
       const list = data.reviews || [];
       setReviews(list);
-      setSelectedId((prev) => prev || list[0]?.id || null);
+      setSelectedId(prev => list.some(r => r.id === prev) ? prev : list[0]?.id || null);
     } catch (err) {
       toast.error('Failed to load reviews', err.message);
     } finally {
@@ -119,23 +122,29 @@ export default function CodeReviewsPage() {
       .catch(() => {});
   }, [loadList]);
 
-  const loadDetail = useCallback(async (id) => {
+  const loadDetail = useCallback(async (id, silent = false) => {
+    const version = ++detailVersion.current;
     if (!id) {
       setActiveReview(null);
+      setDetailLoading(false);
       return;
     }
-    setDetailLoading(true);
+    if (!silent) {
+      setActiveReview(null);
+      setDetailLoading(true);
+    }
     try {
       const data = await reviewsApi.get(id);
-      setActiveReview(data.review);
-    } catch {
-      setActiveReview(null);
+      if (version === detailVersion.current) setActiveReview(data.review);
+    } catch (err) {
+      if (!silent && version === detailVersion.current) toast.error("Review unavailable", err.message);
     } finally {
-      setDetailLoading(false);
+      if (version === detailVersion.current) setDetailLoading(false);
     }
-  }, []);
+  }, [toast]);
 
   useEffect(() => {
+    setSeverityFilter("all");
     loadDetail(selectedId);
   }, [selectedId, loadDetail]);
 
@@ -147,11 +156,7 @@ export default function CodeReviewsPage() {
   usePolling(
     async () => {
       if (!hasProcessing) return;
-      await loadList();
-      if (selectedId) {
-        const data = await reviewsApi.get(selectedId).catch(() => null);
-        if (data?.review) setActiveReview(data.review);
-      }
+      await Promise.all([loadList(), activeReview?.status === 'processing' && loadDetail(selectedId, true)]);
     },
     3000,
     { immediate: false, enabled: hasProcessing }

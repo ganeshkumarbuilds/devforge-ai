@@ -1,4 +1,4 @@
-import { apiFetch, apiBlob } from './client';
+import { apiFetch, apiBlob, apiStream } from './client';
 
 export const projectsApi = {
   list: (params = {}) => {
@@ -22,7 +22,7 @@ export const projectsApi = {
   iterate: (id, data) => apiFetch(`/projects/${id}/iterate`, { method: 'POST', body: data, timeout: 20000 }),
   saveFile: (id, path, content, base) => apiFetch(`/projects/${id}/files`, { method: 'PUT', body: { path, content, base } }),
   deleteFile: (id, path) => apiFetch(`/projects/${id}/files?path=${encodeURIComponent(path)}`, { method: 'DELETE' }),
-  fileAiAssist: (id, data) => apiFetch(`/projects/${id}/files/ai-assist`, { method: 'POST', body: data, timeout: 120000 }),
+  fileAiAssist: (id, data) => apiFetch(`/projects/${id}/files/ai-assist`, { method: 'POST', body: data, timeout: 360000 }),
   saveMemory: (id, memory, previous) => apiFetch('/projects/' + id + '/memory', { method: 'PUT', body: { memory, previous } }),
   architecture: (id) => apiFetch(`/projects/${id}/architecture`),
   listRepairs: (id) => apiFetch(`/projects/${id}/repairs`),
@@ -36,7 +36,7 @@ export const projectsApi = {
   createVersion: (id, data) => apiFetch(`/projects/${id}/versions`, { method: 'POST', body: data }),
   restoreVersion: (id, versionId) => apiFetch(`/projects/${id}/versions/${versionId}/restore`, { method: 'POST' }),
   diffVersions: (id, versionId, compareId) => apiFetch(`/projects/${id}/versions/${versionId}/diff/${compareId}`),
-  migration: (id, versionId) => apiFetch(`/projects/${id}/versions/${versionId}/migration`, { timeout: 120000 }),
+  migration: (id, versionId) => apiFetch(`/projects/${id}/versions/${versionId}/migration`, { timeout: 360000 }),
   previewStatus: (id) => apiFetch(`/projects/${id}/preview/status`),
   previewStart: (id) => apiFetch(`/projects/${id}/preview/start`, { method: 'POST' }),
   previewStop: (id) => apiFetch(`/projects/${id}/preview/stop`, { method: 'POST' }),
@@ -46,10 +46,32 @@ export const projectsApi = {
   downloadDeployment: (id) => apiBlob(`/projects/${id}/export/deployment`),
 };
 
+let statusRequest;
+let checkedAt = 0;
 export const aiApi = {
-  status: () => apiFetch('/ai/status'),
+  status: () => {
+    if (!statusRequest || Date.now() - checkedAt >= 30000) {
+      checkedAt = Date.now();
+      statusRequest = apiFetch('/ai/status').catch(error => {
+        statusRequest = null;
+        throw error;
+      });
+    }
+    return statusRequest;
+  },
   models: () => apiFetch('/ai/models'),
-  enhancePrompt: (data) => apiFetch('/ai/enhance-prompt', { method: 'POST', body: data, timeout: 120000 }),
+  async enhancePrompt(data, signal, progress) {
+    let result;
+    await apiStream('/ai/enhance-prompt', {
+      body: { ...data, stream: true }, signal, timeout: 360000,
+      onEvent(event) {
+        if (event.received != null) progress(event.received);
+        if (event.done || event.error) result = event;
+      },
+    });
+    if (!result?.blueprint) throw new Error(result?.error || 'No blueprint returned.');
+    return result;
+  },
 };
 
 export function downloadFile(blob, filename) {

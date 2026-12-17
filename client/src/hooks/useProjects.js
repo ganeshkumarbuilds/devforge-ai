@@ -17,18 +17,21 @@ export function useProjects({ autoRefresh = false, intervalMs = 5000 } = {}) {
   const [filters, setFilters] = useState({ search: '', status: '', stack: '' });
   const timerRef = useRef(null);
 
+  const sequence = useRef(0);
   const load = useCallback(async (filter) => {
+    const id = ++sequence.current;
     try {
-      setLoading(true);
       setError(null);
       const data = await projectsApi.list(filter || filters);
+      if (id !== sequence.current) return;
+      if (!Array.isArray(data?.projects) || !data.counts) throw new Error('Invalid project list. Please retry.');
       setProjects(data.projects);
       setCounts(data.counts);
       setTotal(data.total);
     } catch (err) {
-      setError(err.message);
+      if (id === sequence.current) setError(err.message);
     } finally {
-      setLoading(false);
+      if (id === sequence.current) setLoading(false);
     }
   }, [filters]);
 

@@ -6,6 +6,20 @@ from app import workflow
 
 
 class AgentResponseTest(unittest.TestCase):
+    def test_generated_control_retry(self):
+        broken = """<html><input id="budget"><script>
+        const budgetInput = document.getElementById('budget');
+        </script></html>"""
+        fixed = broken.replace("</script>", "budgetInput.oninput = () => document.title = budgetInput.value;</script>")
+        with patch.object(workflow, "deltas", side_effect=[[broken], [fixed]]) as model:
+            result = workflow.run_agent([], page_only=True, role="frontend-engineer")
+        self.assertIn("Unused control #budget", model.call_args.args[0][-1]["content"])
+        self.assertEqual(result["files"][0]["content"], fixed)
+        for page in [broken.replace("<input", '<input name="amount"'),
+                     broken.replace("</script>", "document.querySelectorAll('input');</script>"),
+                     broken.replace("<script>", '<script src="app.js"></script><script>')]:
+            workflow.source_checks.check_generated_page(page)
+
     def test_stack_contract_uses_conventional_fastapi_react_layout(self):
         contract = workflow.stack_contract("React + Vite, FastAPI, PostgreSQL")
         self.assertIn("client/package.json", contract["required"])

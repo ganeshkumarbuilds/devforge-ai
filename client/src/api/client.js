@@ -161,7 +161,13 @@ export async function apiBlob(path, { method = 'GET', timeout = 60000 } = {}) {
 export async function apiStream(path, { method = 'POST', body, onEvent, signal, timeout = 120000 } = {}) {
   const controller = new AbortController();
   const externalSignal = signal || null;
-  const timer = setTimeout(() => controller.abort(), timeout);
+  // Apply the timeout to silence, not to a healthy, streaming response.
+  let timer;
+  const restartTimer = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => controller.abort(), timeout);
+  };
+  restartTimer();
 
   const onAbort = () => controller.abort();
   if (externalSignal) {
@@ -203,6 +209,7 @@ export async function apiStream(path, { method = 'POST', body, onEvent, signal, 
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
+    let complete = false;
 
     const handleFrame = (frame) => {
       const lines = frame.split('\n');
@@ -210,21 +217,31 @@ export async function apiStream(path, { method = 'POST', body, onEvent, signal, 
         if (!line.startsWith('data:')) continue;
         const raw = line.slice(5).trim();
         if (!raw || raw === '[DONE]') continue;
+        let event;
         try {
-          onEvent(JSON.parse(raw));
-        } catch { /* ignore malformed event */ }
+          event = JSON.parse(raw);
+        } catch {
+          throw new ApiError(502, 'The server sent an invalid stream event.');
+        }
+        if (event.done || event.error) complete = true;
+        onEvent(event);
       }
     };
 
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
+      restartTimer();
       buffer += decoder.decode(value, { stream: true });
-      const frames = buffer.split('\n\n');
+      const frames = buffer.split(/\r?\n\r?\n/);
       buffer = frames.pop();
       for (const frame of frames) handleFrame(frame);
     }
+    buffer += decoder.decode();
     if (buffer.trim()) handleFrame(buffer);
+    if (method === 'POST' && !complete) {
+      throw new ApiError(502, 'The response was interrupted. Please retry.');
+    }
   } catch (err) {
     if (externalSignal && externalSignal.aborted) {
       throw new ApiError(499, 'Stream aborted');

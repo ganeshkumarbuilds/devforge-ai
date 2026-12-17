@@ -77,6 +77,11 @@ export default function DashboardPage() {
     }
   }, 10000, { immediate: true });
 
+  const hasActiveProjects = Boolean(counts.running || counts.validating || counts.recovering);
+  usePolling(async () => {
+    await Promise.all([refresh(), loadStats()]);
+  }, 8000, { enabled: hasActiveProjects, immediate: false });
+
   const filtered = useMemo(() => {
     let list = projects;
     if (filters.status) list = list.filter((p) => p.status === filters.status);

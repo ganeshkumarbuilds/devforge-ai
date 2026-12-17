@@ -127,10 +127,13 @@ def download(pid: str, uid=Depends(user_id)):
 def export(pid: str, kind: str, format: str = "markdown", uid=Depends(user_id)):
     with database() as conn:
         p = owned(conn, pid, uid)
-        files = workflow.source(conn, pid)
+        files = workflow.source(conn, pid) if kind != "logs" else []
         if kind == "deployment":
+            bundle = deployment_bundle(p, files)
+            if not bundle["files"]:
+                raise HTTPException(409, "No deployment files. Download the source ZIP or add deployment configuration first.")
             return attachment(
-                archive(deploy_files(files)),
+                archive(bundle["files"]),
                 slug(p) + "-deployment.zip",
                 "application/zip",
             )
@@ -177,16 +180,23 @@ def deploy_files(files):
     ]
 
 
+def deployment_bundle(project, files):
+    """Package standalone HTML directly. Keep application secrets out of config exports."""
+    configs = deploy_files(files)
+    page = next((f for f in files if f["path"] == "index.html"), None)
+    standalone = (page and not re.search(r"<(?:script|link)\b[^>]*\b(?:src|href)\s*=", page["content"], re.I)
+                  and not any(f["path"].endswith(("package.json", ".py", ".go", ".php", ".java")) for f in files))
+    checked = project["validated"] or project["validationStatus"] == "source_checked"
+    if standalone and checked and project["status"] == "completed" and not configs:
+        return {"files": [page], "kind": "static", "summary": "Static site with index.html at the ZIP root.", "analysis": {}}
+    return {"files": configs, "kind": "config", "summary": f"{len(configs)} deployment files in generated source", "analysis": {}}
+
+
 @router.get("/{pid}/deployment")
 def deployment(pid: str, uid=Depends(user_id)):
     with database() as conn:
-        owned(conn, pid, uid)
-        files = deploy_files(workflow.source(conn, pid))
-    return {
-        "files": files,
-        "summary": f"{len(files)} deployment files in generated source",
-        "analysis": {},
-    }
+        project = owned(conn, pid, uid)
+        return deployment_bundle(project, workflow.source(conn, pid))
 
 
 def version(conn, pid, vid):

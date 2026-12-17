@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   Wand2,
@@ -23,6 +23,7 @@ const STACK_PRESETS = [
   { label: 'Auto', icon: Layers, value: '' },
   { label: 'React + Express', icon: LayoutTemplate, value: 'React + Express' },
   { label: 'Next.js + Prisma', icon: Code2, value: 'Next.js + Prisma' },
+  { label: 'Single HTML', icon: Code2, value: 'Single HTML' },
   { label: 'Custom stack', icon: Layers, value: 'custom' },
   { label: 'Full Stack TS', icon: Database, value: 'TypeScript Full Stack' },
 ];
@@ -38,6 +39,9 @@ export default function PromptEditor({ onSubmit, loading, disabled, compact = fa
   const [models, setModels] = useState([]);
   const [selectedModel, setSelectedModel] = useState(user?.settings?.defaultModel || '');
   const [enhancing, setEnhancing] = useState(false);
+  const activeEnhancement = useRef(null);
+  const [received, setReceived] = useState(0);
+  useEffect(() => () => activeEnhancement.current?.abort(), []);
   const [blueprint, setBlueprint] = useState(null);
 
   useEffect(() => {
@@ -55,7 +59,7 @@ export default function PromptEditor({ onSubmit, loading, disabled, compact = fa
   const ready = prompt.trim().length >= 10 && (stack !== 'custom' || Boolean(requestedStack));
 
   const handleSubmit = () => {
-    if (!ready || loading || disabled) return;
+    if (!ready || loading || disabled || enhancing) return;
     onSubmit({
       prompt: prompt.trim(),
       stack: requestedStack,
@@ -66,18 +70,23 @@ export default function PromptEditor({ onSubmit, loading, disabled, compact = fa
 
   const handleEnhance = async () => {
     if (enhancing || disabled || prompt.trim().length < 5) return;
+    const controller = new AbortController();
+    activeEnhancement.current = controller;
+    setReceived(0);
     setEnhancing(true);
     try {
       const res = await aiApi.enhancePrompt({
         prompt: prompt.trim(),
         stack: requestedStack || 'Auto',
         model: selectedModel || undefined,
-      });
+      }, controller.signal, setReceived);
+      if (controller.signal.aborted) return;
       setBlueprint(res.blueprint);
       toast.success('Engineering blueprint ready', 'Review entities and routes before generating.');
     } catch (err) {
-      toast.error('Blueprint generation failed', err.message);
+      if (!controller.signal.aborted) toast.error('Blueprint generation failed', err.message);
     } finally {
+      activeEnhancement.current = null;
       setEnhancing(false);
     }
   };
@@ -121,7 +130,7 @@ export default function PromptEditor({ onSubmit, loading, disabled, compact = fa
         aria-label="Project description"
         maxLength={8000}
         value={prompt}
-        onChange={(e) => setPrompt(e.target.value)}
+        onChange={(e) => { setPrompt(e.target.value); setBlueprint(null); activeEnhancement.current?.abort(); }}
         onKeyDown={(e) => {
           if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') handleSubmit();
         }}
@@ -136,7 +145,7 @@ export default function PromptEditor({ onSubmit, loading, disabled, compact = fa
             <button
               key={ex}
               type="button"
-              onClick={() => setPrompt(ex)}
+              onClick={() => { setPrompt(ex); setBlueprint(null); activeEnhancement.current?.abort(); }}
               className="rounded-full border border-line bg-inset/70 px-3 py-1.5 text-xs text-muted transition-colors hover:border-accent/40 hover:text-ink"
             >
               {ex}
@@ -152,7 +161,7 @@ export default function PromptEditor({ onSubmit, loading, disabled, compact = fa
               key={label}
               type="button"
               aria-pressed={stack === value}
-              onClick={() => setStack(value)}
+              onClick={() => { setStack(value); setBlueprint(null); activeEnhancement.current?.abort(); }}
               className={cn(
                 'inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition-all duration-200',
                 stack === value
@@ -205,7 +214,7 @@ export default function PromptEditor({ onSubmit, loading, disabled, compact = fa
           <Button
             onClick={handleSubmit}
             loading={loading}
-            disabled={disabled || !ready}
+            disabled={disabled || enhancing || !ready}
             size="lg"
             className="sm:self-auto"
           >
@@ -215,6 +224,15 @@ export default function PromptEditor({ onSubmit, loading, disabled, compact = fa
         </div>
       </div>
 
+      {enhancing && (
+        <div className="mt-3 flex items-center justify-between gap-3 text-sm">
+          <span role="status" className="text-muted">{received ? 'Drafting blueprint (' + received.toLocaleString() + ' characters received)' : 'Waiting for the model...'}</span>
+          <button type="button" className="font-semibold text-accent" onClick={() => activeEnhancement.current?.abort()}>Cancel</button>
+        </div>
+      )}
+      {stack === 'Single HTML' && (
+        <p className="mt-3 text-sm text-muted">One frontend agent creates a self-contained page with inline CSS and JavaScript. Preview it here or download the HTML for static hosting.</p>
+      )}
       {blueprint && (
         <motion.div
           initial={{ opacity: 0, y: 8 }}
@@ -299,7 +317,7 @@ export default function PromptEditor({ onSubmit, loading, disabled, compact = fa
           Requested technologies
           <input className="input-field mt-2" value={customStack} maxLength={100}
             placeholder="For example, Vue with FastAPI and PostgreSQL"
-            onChange={event => setCustomStack(event.target.value)} />
+            onChange={event => { setCustomStack(event.target.value); setBlueprint(null); activeEnhancement.current?.abort(); }} />
           <span className="mt-1 block text-xs text-muted">Include your preferred framework, database and setup requirements.</span>
         </label>
       )}

@@ -26,8 +26,11 @@ async def lifespan(app):
         raise RuntimeError("JWT_SECRET is required in server/.env")
     db.open_db()
     try:
-        yield
+        with ai.model_client() as client:
+            ai.client_pool = client
+            yield
     finally:
+        ai.client_pool = None
         db.pool.close()
 
 

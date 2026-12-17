@@ -167,20 +167,37 @@ TOKEN_LIMITS = {
 }
 
 
-def run_agent(messages, on_delta=None, on_retry=None, model=None, *, role=None, required=None):
+def parse_page(raw):
+    """Raw HTML avoids asking an agent to escape an entire app inside JSON."""
+    page = re.sub(r"^\s*```(?:html)?\s*|\s*```\s*$", "", raw, flags=re.I).strip()
+    if page.startswith("{"):
+        return parse_agent_result(page)
+    if not re.match(r"(?i)(?:<!doctype\s+html[^>]*>\s*)?<html\b", page) or not page.lower().endswith("</html>"):
+        raise ValueError("Incomplete HTML document")
+    title = re.search(r"(?is)<title>(.*?)</title>", page)
+    return {"summary": "Created a standalone HTML application.",
+            "title": title[1].strip() if title else "",
+            "files": [{"path": "index.html", "content": page}]}
+
+
+def run_agent(messages, on_delta=None, on_retry=None, model=None, *, role=None, required=None, page_only=False):
     max_attempts = max(2, min(4, int(os.getenv("AGENT_FORMAT_MAX_ATTEMPTS", "3"))))
     options = {"token_limit": TOKEN_LIMITS.get(role, 16384)} if role else {}
     for attempt in range(max_attempts):
         chunks = []
         try:
-            for delta in deltas(messages, model=model, json_mode=bool(role or attempt), **options):
+            for delta in deltas(messages, model=model, json_mode=not page_only and bool(role or attempt), **options):
                 chunks.append(delta)
                 if on_delta:
                     on_delta(delta, attempt)
-            result = parse_agent_result("".join(chunks))
+            result = (parse_page if page_only else parse_agent_result)("".join(chunks))
             paths = {normalize_ai_path(f["path"]) for f in result["files"] if f["content"].strip()}
             if role in ("frontend-engineer", "backend-engineer") and not paths:
                 raise ValueError("Missing implementation files")
+            if page_only:
+                for item in result["files"]:
+                    if normalize_ai_path(item["path"]) == "index.html":
+                        source_checks.check_generated_page(item["content"])
             if required and required not in paths:
                 raise ValueError(f"Missing nonempty {required}")
             return result
@@ -200,9 +217,10 @@ def run_agent(messages, on_delta=None, on_retry=None, model=None, *, role=None, 
                 *messages,
                 {
                     "role": "user",
-                    "content": f"Your previous response was not a valid agent result: {latest_error}. "
+                    "content": (f"{latest_error}. Return the full HTML document only, with no fences." if page_only else
+                                f"Your previous response was not a valid agent result: {latest_error}. "
                     "Return a shorter complete replacement. Only include essential changed files. "
-                    'Return one JSON object with summary, title and files (path and content strings).',
+                    'Return one JSON object with summary, title and files (path and content strings).'),
                 },
             ]
     raise ValueError(
@@ -233,6 +251,8 @@ def context_files(files, role, error=None):
         return 1 if lower.startswith(wanted) else 2
 
     limit = {"qa-engineer": 16, "documentation-engineer": 6, "deployment-engineer": 10}.get(role, 12)
+    if "index.html" in files and len(files) <= 3:
+        return {k: v for k, v in files.items() if len(v) <= 64000}
     ordered = sorted(files, key=lambda path: (priority(path), path))
     return {path: files[path][:2800] for path in ordered[:limit]}
 
@@ -382,6 +402,8 @@ def resolve_role_model(settings, role, override=None):
 
 
 def standalone_html(project):
+    if project["stack"].lower() == "single html":
+        return True
     text = project["description"].lower()
     return bool(project["stack"].lower() in ("auto", "html", "html/css/js")
             and re.search(r"\b(?:single[- ]file html|(?:one|single|standalone) (?:index\.)?html file)\b", text)
@@ -489,7 +511,10 @@ def generate(pid, repair=None, retries=None, model=None, blueprint=None):
                         " Preview has a sandboxed origin. Use inline controls for confirmation, errors and input. "
                         "Do not use alert(), confirm() or prompt(). Keep state in memory. If persistence is "
                         "requested, guard all storage access in try/catch and provide an in-memory fallback. "
-                        "Render user input with textContent. Implement time periods using their real dates."
+                        "Render user input with textContent, never innerHTML. Implement time periods using their real dates. "
+                        "Trace every requested interaction from the input to a visible result before responding. "
+                        "For any target, budget or limit, show the remaining amount and an over-limit state. "
+                        "Recompute derived values after inputs, additions and deletions."
                     )
                 if role == "deployment-engineer":
                     task += " Leave README.md to the documentation agent."
@@ -514,6 +539,13 @@ def generate(pid, repair=None, retries=None, model=None, blueprint=None):
                     },
                     {"role": "user", "content": json.dumps(spec)},
                 ]
+                page_only = standalone_html(project) and role == "frontend-engineer" and not repair
+                if page_only:
+                    messages[0]["content"] = task + (
+                        " Return one complete compact HTML document from <!doctype html> through </html> "
+                        "with a meaningful title, inline CSS and JS. No JSON, markdown or explanations. "
+                        "Make every control work. Avoid repetitive markup and unnecessary libraries."
+                    )
                 last = monotonic()
                 size = 0
                 progress_attempt = 0
@@ -561,7 +593,7 @@ def generate(pid, repair=None, retries=None, model=None, blueprint=None):
                     required = "index.html"
                 result = run_agent(
                     messages, save_progress, save_format_retry, model=role_model, role=role,
-                    required=required if not files.get(required, "").strip() else None,
+                    required=required if not files.get(required, "").strip() else None, page_only=page_only,
                 )
                 changes = {}
                 summary = str(result.get("summary", ""))[:3000]
@@ -717,7 +749,10 @@ def iterate_project(pid, instruction, target_area="all", model=None):
             if not project:
                 return
             user_settings = project.get("settings") or {}
-            chosen_model = resolve_role_model(user_settings, "backend-engineer", model)
+            role = {"frontend": "frontend-engineer", "database": "database-engineer",
+                    "docs": "documentation-engineer", "deployment": "deployment-engineer"}.get(
+                        target_area, "frontend-engineer" if standalone_html(project) else "backend-engineer")
+            chosen_model = resolve_role_model(user_settings, role, model)
             files = {f["path"]: f["content"] for f in source(conn, pid)}
             if files:
                 snapshot(
@@ -732,6 +767,12 @@ def iterate_project(pid, instruction, target_area="all", model=None):
                 f"Incremental AI iteration started ({target_area}): {instruction[:240]}",
                 "iterator",
             )
+        context = {}
+        remaining = 90000
+        for name in sorted(files, key=lambda k: (k not in instruction, analyzer.classify_layer(k) != target_area, k)):
+            if len(files[name]) <= remaining:
+                context[name] = files[name]
+                remaining -= len(files[name])
         spec = {
             "projectTitle": project["title"],
             "originalPrompt": project["description"],
@@ -740,7 +781,7 @@ def iterate_project(pid, instruction, target_area="all", model=None):
             "targetArea": target_area,
             "changeRequest": instruction,
             "existingPaths": list(files),
-            "source": {k: v[:7000] for k, v in list(files.items())[:28]},
+            "source": context,
         }
         messages = [
             {
@@ -757,6 +798,12 @@ def iterate_project(pid, instruction, target_area="all", model=None):
         ]
         result = run_agent(messages, model=chosen_model)
         updated_files = result.get("files", [])
+        for f in updated_files:
+            name = normalize_ai_path(f["path"])
+            if name in files and name not in context:
+                raise ValueError(f"Cannot replace {name} without its full contents. Edit it in Files.")
+            if files.get(name) and not f["content"].strip():
+                raise ValueError(f"Refusing to empty {name} during iteration.")
         saved_count = 0
         with database() as conn:
             for f in updated_files:
@@ -771,9 +818,13 @@ def iterate_project(pid, instruction, target_area="all", model=None):
                         "warn",
                     )
                     continue
+                if files.get(normalized) == f["content"]:
+                    continue
                 save_file(conn, pid, normalized, f["content"])
                 saved_count += 1
-            if saved_count or files:
+            if not saved_count:
+                raise ValueError("The model returned no changes. Your files were preserved.")
+            if saved_count:
                 snapshot(
                     conn,
                     project,
@@ -824,6 +875,8 @@ def ai_assist_file(project, files, path, content, instruction, action="custom", 
     }
     role = layer_roles.get(analyzer.classify_layer(path), "backend-engineer")
     chosen_model = resolve_role_model(project.get("settings"), role, model)
+    if len(content) > 90000:
+        raise ValueError("File too large to edit safely. Split the file before requesting AI changes.")
     payload = {
         "projectTitle": project["title"],
         "stack": project["stack"],
@@ -832,7 +885,7 @@ def ai_assist_file(project, files, path, content, instruction, action="custom", 
         "action": action,
         "instruction": instruction or action_prompts.get(action, action_prompts["custom"]),
         "existingPaths": [f["path"] for f in files][:60],
-        "fileContent": content[:24000],
+        "fileContent": content,
     }
     messages = [
         {
@@ -848,7 +901,7 @@ def ai_assist_file(project, files, path, content, instruction, action="custom", 
         },
         {"role": "user", "content": json.dumps(payload)},
     ]
-    raw = "".join(deltas(messages, model=chosen_model))
+    raw = "".join(deltas(messages, model=chosen_model, json_mode=True, token_limit=16384))
     parsed = parse_json_payload(raw)
     if not isinstance(parsed, dict) or not isinstance(parsed.get("updatedContent"), str):
         raise ValueError("AI copilot did not return updatedContent")

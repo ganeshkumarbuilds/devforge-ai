@@ -41,7 +41,7 @@ export default function ReleasePanel({ projectId, files, validated }) {
 
   return <section className="mb-4 space-y-3 rounded-xl border border-line p-4 text-sm">
     <h3 className="font-semibold">Publish a validated build</h3>
-    {!validated ? <p>Validate the latest source before publishing.</p> : !pull ? (
+    {!validated ? <p>Publishing to GitHub with Render requires runtime verification. For apps with a Dockerfile, run the optional checks in Preview first.</p> : !pull ? (
       <form name="github" onSubmit={submit} className="space-y-3">
         <input aria-label="Private repository name" required pattern="[A-Za-z0-9][A-Za-z0-9._\-]{0,79}" placeholder="Private repository name" className={field}
           readOnly={Boolean(repo) || busy} value={name} onChange={e => setName(e.target.value)} />

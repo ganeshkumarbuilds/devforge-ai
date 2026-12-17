@@ -21,6 +21,7 @@ export function useAiTools() {
   const loadTools = useCallback(async () => {
     try {
       setToolsLoading(true);
+      setToolsError(null);
       const data = await aiToolsApi.list();
       setTools(data.tools || []);
       setCategories(data.categories || []);
@@ -64,7 +65,7 @@ export function useAiTools() {
 
   const send = useCallback(
     async (toolId, content) => {
-      if (streamingToolId) return;
+      if (streamingToolId || abortRef.current) return;
 
       const userMessage = { id: nextTempId(), role: 'user', content, createdAt: new Date().toISOString() };
       const assistantMessage = { id: nextTempId(), role: 'assistant', content: '', createdAt: new Date().toISOString() };
@@ -75,7 +76,7 @@ export function useAiTools() {
       }));
       setStreamingToolId(toolId);
 
-      const history = [...(sessions[toolId] || []), userMessage].map((m) => ({
+      const history = [...(sessions[toolId] || []).filter(m => !m.error && m.content), userMessage].slice(-60).map((m) => ({
         role: m.role,
         content: m.content,
       }));
@@ -91,17 +92,18 @@ export function useAiTools() {
           history,
           {
             onEvent: (payload) => {
+              if (controller.signal.aborted) return;
               if (payload.delta) {
                 setSessions((prev) => ({
                   ...prev,
-                  [toolId]: prev[toolId].map((m) =>
+                  [toolId]: (prev[toolId] || []).map((m) =>
                     m.id === assistantMessage.id ? { ...m, content: m.content + payload.delta } : m
                   ),
                 }));
               } else if (payload.done) {
                 setSessions((prev) => ({
                   ...prev,
-                  [toolId]: prev[toolId].map((m) =>
+                  [toolId]: (prev[toolId] || []).map((m) =>
                     m.id === assistantMessage.id ? { ...m, content: payload.content || m.content } : m
                   ),
                 }));
@@ -110,7 +112,7 @@ export function useAiTools() {
               } else if (payload.waiting) {
                 setSessions((prev) => ({
                   ...prev,
-                  [toolId]: prev[toolId].map((m) =>
+                  [toolId]: (prev[toolId] || []).map((m) =>
                     m.id === assistantMessage.id ? { ...m, waiting: payload, error: null } : m
                   ),
                 }));
@@ -120,14 +122,14 @@ export function useAiTools() {
           controller.signal
         );
       } catch (err) {
-        if (err.status !== 499) streamError = err.message;
+        streamError = err.status === 499 ? 'Response stopped' : err.message;
       } finally {
         abortRef.current = null;
         setStreamingToolId(null);
         if (streamError) {
           setSessions((prev) => ({
             ...prev,
-            [toolId]: prev[toolId].map((m) =>
+            [toolId]: (prev[toolId] || []).map((m) =>
               m.id === assistantMessage.id
                 ? { ...m, error: streamError, content: m.content || 'Sorry, I could not generate a response.' }
                 : m

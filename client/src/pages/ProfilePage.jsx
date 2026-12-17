@@ -15,16 +15,21 @@ export default function ProfilePage() {
   const toast = useToast();
   const [name, setName] = useState(user?.name || '');
   const [saving, setSaving] = useState(false);
+  const [currentId, setCurrentId] = useState(null);
   const [sessions, setSessions] = useState([]);
   const [sessionsLoading, setSessionsLoading] = useState(true);
 
   useEffect(() => {
+    refreshUser().catch(err => toast.error("Profile unavailable", err.message));
     authApi
       .sessions()
-      .then((data) => setSessions(data.sessions || []))
-      .catch(() => {})
+      .then((data) => {
+        setSessions(data.sessions || []);
+        setCurrentId(data.currentId);
+      })
+      .catch(err => toast.error('Sessions unavailable', err.message))
       .finally(() => setSessionsLoading(false));
-  }, []);
+  }, [refreshUser, toast]);
 
   const initials = (user?.name || 'U')
     .split(' ')
@@ -53,10 +58,8 @@ export default function ProfilePage() {
 
   const revokeSession = async (sessionId) => {
     try {
-      const data = await authApi.revokeSession(sessionId);
-      setSessions((prev) =>
-        prev.map((s) => (s.id === sessionId ? { ...s, revokedAt: data.session?.revokedAt || new Date().toISOString() } : s))
-      );
+      await authApi.revokeSession(sessionId);
+      setSessions(prev => prev.filter(s => s.id !== sessionId));
       toast.success('Session revoked', 'That device will need to sign in again.');
     } catch (err) {
       toast.error('Could not revoke session', err.message);
@@ -169,8 +172,8 @@ export default function ProfilePage() {
                       </p>
                     </div>
                   </div>
-                  {session.revokedAt ? (
-                    <Badge tone="red">Revoked</Badge>
+                  {session.id === currentId ? (
+                    <Badge tone="green">This device</Badge>
                   ) : (
                     <button
                       onClick={() => revokeSession(session.id)}

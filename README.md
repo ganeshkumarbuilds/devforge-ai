@@ -199,11 +199,11 @@ Open [localhost:5173](http://localhost:5173). Vite proxies `/api` requests to po
 
 ### Generate and check source
 
-Try this prompt with **Auto** selected.
+Choose **Single HTML** for a self-contained page or **Auto** to infer the stack from the prompt.
 
 > Build a counter in a single HTML file with Add, Subtract and Reset buttons. Use inline CSS and JavaScript.
 
-DevForge uses one frontend agent for this request. Open **Preview** to try a standalone HTML page in a sandboxed frame. For projects with dependencies, download the ZIP and follow the generated README.
+DevForge uses one frontend agent for this request. Open **Preview** to try a standalone HTML page in a sandboxed frame. Temporary storage resets when you leave the tab. **Deploy** offers a static ZIP for checked standalone pages without hosting configuration. For projects with dependencies, download the ZIP and follow the generated README.
 
 The default workflow checks for application files, parses Python, JavaScript, JSX, TypeScript, TSX, inline JavaScript and selected JSON manifests, and checks supported relative imports. It does not install packages, compile an application bundle, run test suites or verify individual features. The ZIP manifest records the source check status separately from runtime verification.
 
@@ -235,12 +235,13 @@ If the worker is offline, the checked ZIP remains available. Retry optional runt
 
 ## Testing
 
-[DevForge CI](https://github.com/ganeshkumarbuilds/devforge-ai/actions/workflows/ci.yml) runs on pull requests and pushes to `master`. It builds and lints the React client and checks the API against disposable PostgreSQL and Docker services in a separate job. The model responses in CI use test fixtures, so contributors can run the suite without an OpenRouter key.
+[DevForge CI](https://github.com/ganeshkumarbuilds/devforge-ai/actions/workflows/ci.yml) runs on pull requests and pushes to `master`. It tests React workflows in jsdom, builds and lints the client and checks the API against disposable PostgreSQL and Docker services in a separate job. The model responses in CI use test fixtures, so contributors can run the suite without an OpenRouter key.
 
 Run the client checks from `client/`.
 
 ```bash
 npm run lint
+npm test
 npm run build
 ```
 

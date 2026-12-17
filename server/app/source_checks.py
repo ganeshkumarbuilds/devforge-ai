@@ -1,5 +1,7 @@
 """Inspect generated source without installing dependencies or running user code."""
 import ast
+from collections import Counter
+import re
 import json
 from html.parser import HTMLParser
 import posixpath
@@ -29,10 +31,19 @@ class HTMLChecks(HTMLParser):
         self.has_elements = False
         self.in_script = False
         self.references = []
+        self.controls = set()
+        self.scripts = []
+        self.external = False
+        self.handlers = []
 
     def handle_starttag(self, tag, attrs):
         self.has_elements = True
         attributes = dict(attrs)
+        if tag in ("input", "textarea", "select", "button") and attributes.get("id") and "name" not in attributes:
+            self.controls.add(attributes["id"])
+        self.handlers.extend(value for key, value in attrs if key.startswith("on") and value)
+        if tag == "script" and "src" in attributes:
+            self.external = True
         if tag == "script":
             self.in_script = attributes.get("type", "") in (
                 "", "module", "text/javascript", "application/javascript"
@@ -43,12 +54,40 @@ class HTMLChecks(HTMLParser):
                 self.references.append(url.split("?")[0].split("#")[0])
 
     def handle_data(self, data):
-        if self.in_script and Parser(JS).parse(data.encode()).root_node.has_error:
+        if not self.in_script:
+            return
+        self.scripts.append(data)
+        if Parser(JS).parse(data.encode()).root_node.has_error:
             raise ValueError(f"Inline JavaScript syntax error near line {self.getpos()[0]}")
 
     def handle_endtag(self, tag):
         if tag == "script":
             self.in_script = False
+
+
+def check_generated_page(page):
+    """Catch direct, unused control bindings during generation, not in user edits."""
+    html = HTMLChecks()
+    html.feed(page)
+    html.close()
+    if html.external or not html.controls:
+        return
+    js = "\n".join(html.scripts + html.handlers)
+    # A delegated listener, form or batch selector may read the same input indirectly.
+    if re.search(r"querySelectorAll|getElementsBy|\.elements\b|FormData|\.target\.(?:value|checked)|\.closest\(", js):
+        return
+    names = Counter(re.findall(r"[\w$-]+", js))
+    lookups = re.finditer(
+        r"""\b(?:const|let|var)\s+([\w$]+)\s*=\s*document\.(getElementById|querySelector)\(\s*['"](#?[\w-]+)['"]\s*\)\s*(?:;|$)""",
+        js, re.M,
+    )
+    for match in lookups:
+        variable, method, selector = match.groups()
+        if method == "querySelector" and not selector.startswith("#"):
+            continue
+        control = selector.lstrip("#")
+        if control in html.controls and names[variable] == 1 and names[control] == 1:
+            raise ValueError(f"Unused control #{control}. Read it and update the visible result when it changes.")
 
 
 def check_files(files):
