@@ -88,13 +88,14 @@ export function ProjectCard({ project, index = 0, onDelete, onToggleFavorite }) 
                     <Eye className="h-4 w-4 text-muted" /> Open workspace
                   </Link>
                   <button
+                    disabled={busy}
                     onClick={() => {
                       setMenuOpen(false);
                       if (onDelete) onDelete(project);
                     }}
                     className="flex w-full items-center gap-2.5 px-3 py-2.5 text-sm text-rose-800 transition-colors hover:bg-rose-500/10"
                   >
-                    <Trash2 className="h-4 w-4" /> Delete
+                    <Trash2 className="h-4 w-4" /> {busy ? 'Build in progress' : 'Delete'}
                   </button>
                 </div>
               </>

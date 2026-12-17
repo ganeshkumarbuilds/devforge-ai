@@ -484,6 +484,13 @@ def generate(pid, repair=None, retries=None, model=None, blueprint=None):
                     task += " Only return README.md."
                 if role in ("frontend-engineer", "backend-engineer", "database-engineer"):
                     task += " Return working implementation files, not a plan. Match the actual API paths, data types and package names. Include all imports and dependencies. Do not generate Docker files."
+                if standalone_html(project):
+                    task += (
+                        " Preview has a sandboxed origin. Use inline controls for confirmation, errors and input. "
+                        "Do not use alert(), confirm() or prompt(). Keep state in memory. If persistence is "
+                        "requested, guard all storage access in try/catch and provide an in-memory fallback. "
+                        "Render user input with textContent. Implement time periods using their real dates."
+                    )
                 if role == "deployment-engineer":
                     task += " Leave README.md to the documentation agent."
                 spec = {

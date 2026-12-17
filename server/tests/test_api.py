@@ -315,6 +315,33 @@ HTTPServer(("0.0.0.0", 8080), Handler).serve_forever()
             self.assertEqual(result.json()["healthPath"], "/health")
             self.assertEqual(result.json()["logs"][0]["message"], "Ready")
 
+    def test_abandoned_projects_unlock_without_interrupting_active_jobs(self):
+        from app import db, workflow
+        owner = self.register("abandoned")
+        other = self.register("unrelated")
+        with patch.object(workflow, "generate"):
+            created = self.client.post("/api/projects/generate", headers=owner,
+                                       json={"prompt": "Build an app"})
+        pid = created.json()["project"]["id"]
+        path = "/api/projects/" + pid
+        with db.database() as conn:
+            workflow.save_file(conn, pid, "index.html", "<p>saved</p>")
+            conn.execute("""UPDATE "Project" SET status='recovering',"updatedAt"=now()-interval '3 hours'
+                            WHERE id=%s""", (pid,))
+            workflow.log(conn, pid, "active")
+        self.assertEqual(self.client.get(path, headers=owner).json()["project"]["status"], "recovering")
+        self.assertEqual(self.client.delete(path, headers=owner).status_code, 409)
+        with db.database() as conn:
+            conn.execute("""UPDATE "BuildLog" SET "createdAt"=now()-interval '3 hours'
+                            WHERE "projectId"=%s""", (pid,))
+        self.client.get("/api/projects", headers=other)
+        with db.database() as conn:
+            self.assertEqual(conn.execute('SELECT status FROM "Project" WHERE id=%s', (pid,)).fetchone()["status"], "recovering")
+        result = self.client.get("/api/projects", headers=owner).json()
+        self.assertEqual(result["projects"][0]["status"], "failed")
+        self.assertTrue(self.client.post(path + "/validate", headers=owner).json()["ok"])
+        self.assertEqual(self.client.get(path, headers=owner).json()["files"][0]["content"], "<p>saved</p>")
+
     def test_standalone_html_without_docker(self):
         from app import workflow, runner
         owner = self.register("counter")

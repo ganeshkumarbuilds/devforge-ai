@@ -474,6 +474,7 @@ function ProjectView({ projectId }) {
   const hasDockerfile = files.some(file => file.path === 'Dockerfile');
   const page = files.find(file => file.path === 'index.html');
   const standalone = page && !/<(?:script|link)\b[^>]*\b(?:src|href)\s*=/i.test(page.content);
+  const busy = isBuilding || validating || validationRunning || repairRunning || rebuilding;
   const isRecovering = repairRunning || project.status === 'recovering';
 
   return (
@@ -615,7 +616,7 @@ function ProjectView({ projectId }) {
           <Rocket className="h-4 w-4" />
           Deploy
         </Button>
-        <Button variant="secondary" onClick={handleRebuild} loading={rebuilding} disabled={isBuilding}>
+        <Button variant="secondary" onClick={handleRebuild} loading={rebuilding} disabled={busy}>
           <RefreshCw className={cn('h-4 w-4', isBuilding && 'animate-spin')} />
           Rebuild
         </Button>
@@ -640,7 +641,7 @@ function ProjectView({ projectId }) {
             <History className="h-4 w-4" />
           </Button>
         )}
-        <Button variant="danger" onClick={() => setDeleteOpen(true)} className="ml-auto">
+        <Button variant="danger" disabled={busy} onClick={() => setDeleteOpen(true)} className="ml-auto">
           <Trash2 className="h-4 w-4" />
           Delete
         </Button>
@@ -678,11 +679,11 @@ function ProjectView({ projectId }) {
         >
           <XCircle className="mt-0.5 h-5 w-5 shrink-0 text-rose-800" />
           <div className="min-w-0 flex-1">
-            <p className="text-sm font-semibold text-rose-800">Generation failed</p>
+            <p className="text-sm font-semibold text-rose-800">{project.error?.startsWith('Work stopped') ? 'Interrupted project' : 'Generation failed'}</p>
             <p className="mt-1 text-sm break-words text-rose-800/80">
               {project.error || 'The AI pipeline could not generate this project.'}
             </p>
-            <p className="mt-1 text-xs text-rose-800/60">{project.buildPlan ? 'Resume from the last completed agent or rebuild from scratch.' : 'Open Console for the full build log.'}</p>
+            <p className="mt-1 text-xs text-rose-800/60">{project.buildPlan ? 'Resume from the last completed agent or rebuild from scratch.' : hasFiles ? 'Choose Check source to inspect your saved files without rebuilding.' : 'Open Console for the full build log.'}</p>
           </div>
           {project.buildPlan && <Button size="sm" onClick={() => handleRebuild(true)} loading={rebuilding}>Resume</Button>}
           <Button variant="danger" size="sm" onClick={handleRebuild} loading={rebuilding}>
@@ -820,6 +821,7 @@ function ProjectView({ projectId }) {
               {standalone && exportable ? (
                 <>
                   <h3 className="font-semibold">Standalone HTML preview</h3>
+                  <p className="text-sm text-muted">Changes reset when you leave Preview. Open the downloaded HTML file to use browser storage.</p>
                   <iframe className="h-[60vh] w-full rounded-xl border bg-white" title="HTML preview"
                     sandbox="allow-scripts" referrerPolicy="no-referrer"
                     srcDoc={`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">${page.content}`} />
@@ -894,7 +896,7 @@ function ProjectView({ projectId }) {
         footer={
           <>
             <Button variant="ghost" onClick={() => setDeleteOpen(false)}>Cancel</Button>
-            <Button variant="danger" onClick={handleDelete}>
+            <Button variant="danger" disabled={busy} onClick={handleDelete}>
               <Trash2 className="h-4 w-4" /> Delete project
             </Button>
           </>

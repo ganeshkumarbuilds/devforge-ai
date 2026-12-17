@@ -31,6 +31,38 @@ class BuildRequest(BaseModel):
     blueprint: dict | None = None
 
 
+def recover_interrupted(conn, uid, pid=None):
+    """Release abandoned jobs after two hours without any project or run activity."""
+    reason = "Work stopped after two hours without activity. Saved files are intact."
+    rows = conn.execute(
+        """
+        UPDATE "Project" p SET status='failed', error=%s, validated=false,
+            "validationStatus"='none', "validationError"=NULL, "updatedAt"=now()
+        WHERE p."ownerId"=%s AND p.id=coalesce(%s, p.id)
+          AND p.status IN ('running', 'recovering', 'validating')
+          AND p."updatedAt" < now() - interval '2 hours'
+          AND NOT EXISTS (SELECT FROM "AgentRun" a WHERE a."projectId"=p.id
+                          AND a."updatedAt" >= now() - interval '2 hours')
+          AND NOT EXISTS (SELECT FROM "BuildLog" b WHERE b."projectId"=p.id
+                          AND b."createdAt" >= now() - interval '2 hours')
+          AND NOT EXISTS (SELECT FROM "RepairRun" r WHERE r."projectId"=p.id
+                          AND r."updatedAt" >= now() - interval '2 hours')
+          AND NOT EXISTS (SELECT FROM "ValidationRun" v WHERE v."projectId"=p.id
+                          AND v."startedAt" >= now() - interval '2 hours')
+        RETURNING p.id
+        """, (reason, uid, pid)
+    ).fetchall()
+    for row in rows:
+        args = (reason, row["id"])
+        conn.execute("""UPDATE "AgentRun" SET status='failed',error=%s,"updatedAt"=now(),"completedAt"=now()
+                        WHERE "projectId"=%s AND status IN ('queued','running')""", args)
+        conn.execute("""UPDATE "RepairRun" SET status='failed',error=%s,"updatedAt"=now()
+                        WHERE "projectId"=%s AND status='running'""", args)
+        conn.execute("""UPDATE "ValidationRun" SET status='failed',error=%s,"completedAt"=now()
+                        WHERE "projectId"=%s AND status='running'""", args)
+        workflow.log(conn, row["id"], reason, level="warn")
+
+
 def idle(project):
     if project["status"] in BUSY:
         raise HTTPException(409, "Another build operation is in progress")
@@ -100,6 +132,7 @@ def stats(uid=Depends(user_id)):
 @router.get("")
 def projects(search: str = "", status: str = "", stack: str = "", uid=Depends(user_id)):
     with database() as conn:
+        recover_interrupted(conn, uid)
         all_status = conn.execute(
             'SELECT status FROM "Project" WHERE "ownerId"=%s', (uid,)
         ).fetchall()
@@ -180,6 +213,7 @@ def report(conn, p):
 @router.get("/{pid}")
 def project(pid: str, uid=Depends(user_id)):
     with database() as conn:
+        recover_interrupted(conn, uid, pid)
         p = owned(conn, pid, uid)
         files = workflow.source(conn, pid)
         agents = conn.execute(
@@ -272,7 +306,7 @@ def resume(pid: str, tasks: BackgroundTasks, uid=Depends(user_id)):
         project = owned(conn, pid, uid, True)
         if project["status"] != "failed" or not project.get("buildPlan"):
             raise HTTPException(409, "No interrupted generation to resume")
-        conn.execute("""UPDATE "Project" SET status='running',error=NULL WHERE id=%s""", (pid,))
+        conn.execute("""UPDATE "Project" SET status='running',error=NULL,"updatedAt"=now() WHERE id=%s""", (pid,))
     tasks.add_task(workflow.generate, pid, model=project["buildPlan"]["model"])
     return {"ok": True}
 
@@ -301,7 +335,7 @@ def validate(pid: str, runtime: bool = False, uid=Depends(user_id)):
             if not workflow.runner.available():
                 raise HTTPException(503, "Runtime preview is unavailable. You can still check and download source.")
         conn.execute(
-            "UPDATE \"Project\" SET status='validating',validated=false WHERE id=%s",
+            "UPDATE \"Project\" SET status='validating',validated=false,\"updatedAt\"=now() WHERE id=%s",
             (pid,),
         )
     return workflow.validate(pid, runtime=runtime)
@@ -316,7 +350,7 @@ def repair(pid: str, data: dict, tasks: BackgroundTasks, uid=Depends(user_id)):
     with database() as conn:
         idle(owned(conn, pid, uid, True))
         conn.execute(
-            "UPDATE \"Project\" SET \"buildPlan\"=NULL,status='recovering',validated=false WHERE id=%s",
+            "UPDATE \"Project\" SET \"buildPlan\"=NULL,status='recovering',validated=false,\"updatedAt\"=now() WHERE id=%s",
             (pid,),
         )
         row = insert(
